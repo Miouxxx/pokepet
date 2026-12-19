@@ -325,8 +325,11 @@ class DiscordRichPresence:
 
     @staticmethod
     def find_ipc_socket() -> Path | None:
+        if not hasattr(socket, "AF_UNIX"):
+            return None
+        uid = os.getuid() if hasattr(os, "getuid") else 0
         bases = [
-            os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+            os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}",
             "/tmp",
         ]
         for base in bases:
@@ -343,6 +346,8 @@ class DiscordRichPresence:
         return struct.pack("<II", opcode, len(body)) + body
 
     def connect(self) -> bool:
+        if not hasattr(socket, "AF_UNIX"):
+            return False
         p = self.find_ipc_socket()
         if p is None:
             return False

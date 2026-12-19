@@ -1,4 +1,4 @@
-"""TOML configuration management (~/.config/pokepet/config.toml) via stdlib tomllib (#69)."""
+"""TOML configuration management (~/.config/pokepet/config.toml on Linux, %APPDATA%\\pokepet\\config.toml on Windows) via stdlib tomllib (#69)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import CONFIG_FILE
+from . import CONFIG_FILE, get_config_file
+
+_INITIAL_CONFIG_FILE = CONFIG_FILE
+
+
+def default_config_path() -> Path:
+    """Resolve the active config.toml path dynamically for Linux/Windows while honoring test patches."""
+    if CONFIG_FILE != _INITIAL_CONFIG_FILE:
+        return CONFIG_FILE
+    return get_config_file()
 
 DEFAULT_CONFIG_TOML = """# Pokepet — Configuration utilisateur (~/.config/pokepet/config.toml)
 # Les effets visuels, d'ambiance et RPG passifs sont activés par défaut ;
@@ -196,26 +205,28 @@ def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
     return max(lo, min(hi, num))
 
 
-def ensure_default_config(path: Path = CONFIG_FILE) -> Path:
-    """Create ~/.config/pokepet/config.toml with commented defaults if missing."""
+def ensure_default_config(path: Path | None = None) -> Path:
+    """Create config.toml with commented defaults if missing."""
+    target = default_config_path() if path is None else Path(path)
     try:
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
     except OSError:
         pass
-    return path
+    return target
 
 
-def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> PokepetConfig:
+def load_config(path: Path | None = None, create_if_missing: bool = True) -> PokepetConfig:
     """Load TOML configuration into PokepetConfig with safe clamping and defaults."""
+    target = default_config_path() if path is None else Path(path)
     if create_if_missing:
-        ensure_default_config(path)
+        ensure_default_config(target)
 
     data: dict[str, Any] = {}
-    if path.is_file():
+    if target.is_file():
         try:
-            with path.open("rb") as f:
+            with target.open("rb") as f:
                 loaded = tomllib.load(f)
             if isinstance(loaded, dict):
                 data = loaded

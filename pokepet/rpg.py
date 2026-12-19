@@ -8,7 +8,7 @@ import json
 import math
 import random
 import struct
-import subprocess
+import tempfile
 import time
 import urllib.request
 import wave
@@ -19,9 +19,10 @@ from typing import Any
 from PIL import Image
 
 from . import SHARE_DIR
+from .platform import get_system_backend
 
 WEATHER_CACHE_FILE = SHARE_DIR / "weather_cache.json"
-SHINY_WAV_PATH = Path("/tmp/pokepet_shiny_chime.wav")
+SHINY_WAV_PATH = Path(tempfile.gettempdir()) / "pokepet_shiny_chime.wav"
 
 BERRY_COLORS: dict[str, tuple[float, float, float]] = {
     "Oran": (0.20, 0.56, 0.96),
@@ -74,30 +75,18 @@ def synthesize_shiny_chime_wav(path: Path = SHINY_WAV_PATH, volume: float = 0.35
 
 
 def play_shiny_chime(volume: float = 0.35) -> bool:
-    """Play the synthesized 8-bit shiny chime non-blocking via pw-play / paplay (#31)."""
+    """Play the synthesized 8-bit shiny chime non-blocking via the active platform audio backend (#31)."""
     try:
         wav = synthesize_shiny_chime_wav(volume=volume)
     except OSError:
         return False
-    for player in ("pw-play", "paplay", "aplay"):
-        try:
-            subprocess.Popen(
-                [player, str(wav)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
-            return True
-        except OSError:
-            continue
-    return False
+    return get_system_backend().play_sound(wav, volume=volume)
 
 
 def notify_shiny_encounter(entry: dict[str, Any], sprite_dir: Path, ultra_shiny: bool = False) -> bool:
-    """Send a discreet desktop notification with a sprite PNG thumbnail via notify-send (#76)."""
-    icon_arg: list[str] = []
-    thumb_path = Path(f"/tmp/pokepet_shiny_{entry['dex']}.png")
+    """Send a discreet desktop notification with a sprite PNG thumbnail via the active platform backend (#76)."""
+    icon_path: Path | None = None
+    thumb_path = Path(tempfile.gettempdir()) / f"pokepet_shiny_{entry['dex']}.png"
     for anim_name in ("Idle-Anim.png", "Walk-Anim.png"):
         sheet = sprite_dir / anim_name
         if sheet.is_file():
@@ -110,7 +99,7 @@ def notify_shiny_encounter(entry: dict[str, Any], sprite_dir: Path, ultra_shiny:
                     crop = rgba.crop((0, 0, min(tw, rgba.width), min(th, rgba.height)))
                     crop = crop.resize((64, 64), Image.Resampling.NEAREST)
                     crop.save(thumb_path)
-                    icon_arg = ["-i", str(thumb_path)]
+                    icon_path = thumb_path
                     break
             except Exception:
                 pass
@@ -118,17 +107,7 @@ def notify_shiny_encounter(entry: dict[str, Any], sprite_dir: Path, ultra_shiny:
     title = "✨ Ultra-Shiny apparu !" if ultra_shiny else "✨ Pokémon Shiny apparu !"
     name_fr = entry.get("display_name_fr") or entry.get("display_name") or "Pokémon"
     body = f"{name_fr} (#{entry.get('dex_str', '0000')}) vient d'apparaître sur ton bureau !"
-    try:
-        subprocess.Popen(
-            ["notify-send", "-a", "Pokepet", "-t", "4500", *icon_arg, title, body],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
-        return True
-    except OSError:
-        return False
+    return get_system_backend().send_notification(title, body, icon_path=icon_path, timeout_ms=4500)
 
 
 def find_next_evolution(entry: dict[str, Any], index: Any) -> dict[str, Any] | None:

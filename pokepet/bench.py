@@ -40,7 +40,7 @@ def measure_running_instance(duration_s: float = 5.0) -> dict[str, Any] | None:
         return None
 
     pid = int(m0["pid"])
-    clk_tck = os.sysconf("SC_CLK_TCK")
+    clk_tck = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
     t0 = time.monotonic()
     cpu0 = _read_proc_cpu_ticks(pid)
     rss_samples: list[float] = []

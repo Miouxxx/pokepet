@@ -1,4 +1,4 @@
-"""Lightweight SQLite WAL database (~/.local/share/pokepet/pokepet.db) (#93)."""
+"""Lightweight SQLite WAL database (pokepet.db in XDG data dir on Linux, %LOCALAPPDATA%\\pokepet on Windows) (#93)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import DB_PATH
+from . import DB_PATH, get_db_path
+
+_INITIAL_DB_PATH = DB_PATH
+
+
+def default_db_path() -> Path:
+    """Resolve the active SQLite database path dynamically for Linux/Windows while honoring test patches."""
+    if DB_PATH != _INITIAL_DB_PATH:
+        return DB_PATH
+    return get_db_path()
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS pokedex (
@@ -96,8 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_pokedex_dex ON pokedex(dex);
 class PokepetDB:
     """Thread-safe SQLite WAL storage for Pokédex, history, teams, PC box, favorites, and session."""
 
-    def __init__(self, db_path: Path = DB_PATH) -> None:
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = default_db_path() if db_path is None else Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         self._conn.row_factory = sqlite3.Row

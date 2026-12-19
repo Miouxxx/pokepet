@@ -18,6 +18,8 @@ from typing import Any, Callable
 
 from PIL import Image
 
+from .platform.base import BatteryStatus
+
 LOG = logging.getLogger("pokepet")
 
 
@@ -98,13 +100,6 @@ class CpuGpuMonitor:
 
 
 # --- #48 & #55 Battery & Power Supply ---
-
-@dataclass
-class BatteryStatus:
-    has_battery: bool = False
-    capacity: int = 100
-    on_ac: bool = True
-    charging: bool = False
 
 
 def read_battery_status() -> BatteryStatus:

@@ -3,30 +3,48 @@
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from . import CONFIG_DIR, DOCS_DIR, SHARE_DIR, __version__
+from . import CONFIG_DIR, DOCS_DIR, SHARE_DIR, __version__, get_docs_dir, get_obsidian_json_path
 from .config import PokepetConfig, load_config
 
-OBSIDIAN_JSON_PATH = CONFIG_DIR.parent / "obsidian" / "obsidian.json"
+OBSIDIAN_JSON_PATH = get_obsidian_json_path()
+_INITIAL_OBSIDIAN_JSON_PATH = OBSIDIAN_JSON_PATH
+_INITIAL_DOCS_DIR = DOCS_DIR
 ROADMAP_PATH = SHARE_DIR / "ROADMAP_105.md"
 
 
-def detect_obsidian_vault(cfg: PokepetConfig | None = None) -> tuple[Path | None, str | None]:
-    """Detect active Obsidian vault path and name from config or ~/.config/obsidian/obsidian.json."""
+def default_obsidian_json_path() -> Path:
+    """Resolve obsidian.json path dynamically (%APPDATA%\\obsidian\\obsidian.json on Windows, ~/.config/obsidian/obsidian.json on Linux)."""
+    if OBSIDIAN_JSON_PATH != _INITIAL_OBSIDIAN_JSON_PATH:
+        return OBSIDIAN_JSON_PATH
+    return get_obsidian_json_path()
+
+
+def default_docs_dir() -> Path:
+    """Resolve local docs directory dynamically for Linux/Windows while honoring test patches."""
+    if DOCS_DIR != _INITIAL_DOCS_DIR:
+        return DOCS_DIR
+    return get_docs_dir()
+
+
+def detect_obsidian_vault(
+    cfg: PokepetConfig | None = None,
+    obsidian_json_path: Path | None = None,
+) -> tuple[Path | None, str | None]:
+    """Detect active Obsidian vault path and name from config or obsidian.json."""
     c = cfg or load_config(create_if_missing=False)
     if c.obsidian_vault:
         p = Path(c.obsidian_vault).expanduser()
         if p.is_dir():
             return p, p.name
 
-    if OBSIDIAN_JSON_PATH.is_file():
+    obs_json = default_obsidian_json_path() if obsidian_json_path is None else Path(obsidian_json_path)
+    if obs_json.is_file():
         try:
-            data = json.loads(OBSIDIAN_JSON_PATH.read_text(encoding="utf-8"))
+            data = json.loads(obs_json.read_text(encoding="utf-8"))
             vaults = data.get("vaults") if isinstance(data, dict) else {}
             if isinstance(vaults, dict):
                 candidates: list[tuple[int, int, Path]] = []
@@ -247,12 +265,13 @@ Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatib
 
 
 def sync_docs(cfg: PokepetConfig | None = None) -> dict[str, Any]:
-    """Generate ~/.local/share/pokepet/docs/Pokepet.md and sync to active Obsidian vault if found."""
+    """Generate Pokepet.md in the local docs dir and sync to active Obsidian vault if found."""
     c = cfg or load_config(create_if_missing=False)
     content = render_obsidian_markdown(c)
 
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    local_doc = DOCS_DIR / "Pokepet.md"
+    docs_dir = default_docs_dir()
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    local_doc = docs_dir / "Pokepet.md"
     local_doc.write_text(content, encoding="utf-8")
 
     vault_path, vault_name = detect_obsidian_vault(c)
@@ -289,41 +308,11 @@ def open_docs(cfg: PokepetConfig | None = None, no_launch: bool = False) -> dict
         info["launched"] = False
         return info
 
+    from .platform import get_system_backend
+
     uri = info.get("uri")
     local_doc: Path = info["local_doc"]
-    launched = False
-    method = "none"
-
-    if uri and shutil.which("obsidian"):
-        opener = shutil.which("xdg-open") or shutil.which("obsidian")
-        if opener:
-            try:
-                subprocess.Popen(
-                    [opener, uri],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                    close_fds=True,
-                )
-                launched = True
-                method = Path(opener).name
-            except OSError:
-                launched = False
-    elif shutil.which("xdg-open"):
-        try:
-            subprocess.Popen(
-                ["xdg-open", str(local_doc)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
-            launched = True
-            method = "xdg-open-file"
-        except OSError:
-            launched = False
+    launched, method = get_system_backend().open_obsidian_uri(uri, local_doc)
 
     info["launched"] = launched
     info["method"] = method

@@ -4,48 +4,18 @@ stealth/screencast detection (#24), corner guardians (#27), and Zen mode (#59)."
 from __future__ import annotations
 
 import math
-import subprocess
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from .hypr import query_hyprland_cursorpos
+from .hypr import query_hyprland_cursorpos  # noqa: F401
 from .physics import EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, PerimeterTrack
+from .platform import get_system_backend
 
 
 def detect_screencast_active() -> bool:
-    """Detect active OBS / screen-recording / PipeWire screencast streams without sudo (#24)."""
-    # 1. Check common Wayland/Linux screen recorders
-    for proc_name in ("obs", "wf-recorder", "wl-screenrec", "gpu-screen-recorder", "kooha"):
-        try:
-            r = subprocess.run(
-                ["pgrep", "-x", proc_name],
-                capture_output=True,
-                timeout=0.35,
-                check=False,
-            )
-            if r.returncode == 0 and r.stdout.strip():
-                return True
-        except (OSError, subprocess.SubprocessError):
-            break
-
-    # 2. Check PipeWire active screencast portal streams if pw-cli is available
-    try:
-        r = subprocess.run(
-            ["pw-cli", "ls", "Node"],
-            capture_output=True,
-            text=True,
-            timeout=0.5,
-            check=False,
-        )
-        if r.returncode == 0 and r.stdout:
-            low = r.stdout.lower()
-            if "xdpw" in low or "screencast" in low or "screen-capture" in low:
-                return True
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-    return False
+    """Detect active OBS / screen-recording / screencast streams via the active OS backend (#24)."""
+    return get_system_backend().detect_screencast_active()
 
 
 @dataclass
@@ -70,7 +40,7 @@ class CursorTracker:
         t = time.monotonic() if now is None else now
         if self.state.valid and (t - self.state.updated_at) < self.poll_interval_s:
             return self.state
-        pos = query_hyprland_cursorpos()
+        pos = get_system_backend().query_cursor_pos()
         if pos is None:
             return self.state
         nx, ny = pos

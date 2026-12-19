@@ -19,6 +19,8 @@ __pycache__/
 dist/
 build/
 .pytest_cache/
+.venv/
+venv/
 
 # Logs & temporary files
 *.log

@@ -13,7 +13,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CONFIG_FILE, ENGINE_SHIM_PATH, SHARE_DIR, STATE_FILE, ensure_userdata_layout, log_path, pid_path, socket_path
+from . import (
+    CONFIG_FILE,
+    ENGINE_SHIM_PATH,
+    SHARE_DIR,
+    STATE_FILE,
+    ensure_userdata_layout,
+    ipc_info_path,
+    log_path,
+    pid_path,
+    socket_path,
+)
 from .bench import measure_running_instance
 from .config import PokepetConfig, load_config
 from .docs import open_docs
@@ -26,8 +36,9 @@ from .index import (
     format_bilingual_name,
     get_dedup_key,
 )
-from .ipc import find_layer_shell_lib, is_running, read_pid, send_ipc
+from .ipc import clear_ipc_info, find_layer_shell_lib, is_process_alive, is_running, read_pid, send_ipc
 from .menu import run_menu
+from .platform import get_engine_backend
 from .preview import is_kitty_terminal, render_kitty_preview
 from .rpg import shiny_charm_status
 from .storage import PokepetDB
@@ -126,7 +137,7 @@ def stop_daemon(quiet: bool = False) -> int:
     if resp and resp.get("ok"):
         deadline = time.monotonic() + 2.5
         while time.monotonic() < deadline:
-            if read_pid() is None and not socket_path().exists():
+            if read_pid() is None and not socket_path().exists() and not ipc_info_path().exists():
                 break
             time.sleep(0.05)
         if not quiet:
@@ -138,11 +149,9 @@ def stop_daemon(quiet: bool = False) -> int:
             os.kill(pid, signal.SIGTERM)
             deadline = time.monotonic() + 2.0
             while time.monotonic() < deadline:
-                try:
-                    os.kill(pid, 0)
-                    time.sleep(0.05)
-                except OSError:
+                if not is_process_alive(pid):
                     break
+                time.sleep(0.05)
         except OSError:
             pass
         for p in (socket_path(), pid_path()):
@@ -151,6 +160,7 @@ def stop_daemon(quiet: bool = False) -> int:
                     p.unlink()
             except OSError:
                 pass
+        clear_ipc_info()
         if not quiet:
             print("pokepet arrêté.")
         return 0
@@ -160,6 +170,7 @@ def stop_daemon(quiet: bool = False) -> int:
             socket_path().unlink()
         except OSError:
             pass
+    clear_ipc_info()
     if not quiet:
         print("pokepet n'est pas en cours d'exécution.")
     return 0
@@ -300,27 +311,29 @@ def spawn_daemon(
         cmd.append("--debug")
     cmd.extend(targets)
 
-    env = os.environ.copy()
-    lib = find_layer_shell_lib()
-    if lib:
-        existing = env.get("LD_PRELOAD", "")
-        if lib not in existing.split(":"):
-            env["LD_PRELOAD"] = f"{lib}:{existing}" if existing else lib
+    env = get_engine_backend().prepare_spawn_env(os.environ)
 
     if foreground:
         return subprocess.call(cmd, env=env)
 
     lp = log_path()
+    lp.parent.mkdir(parents=True, exist_ok=True)
     log_file = lp.open("w", encoding="utf-8")
-    proc = subprocess.Popen(
-        cmd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=log_file,
-        stderr=log_file,
-        start_new_session=True,
-        close_fds=True,
-    )
+    popen_kwargs: dict[str, Any] = {
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": log_file,
+        "stderr": log_file,
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+        popen_kwargs["close_fds"] = True
+    proc = subprocess.Popen(cmd, **popen_kwargs)
     log_file.close()
 
     deadline = time.monotonic() + 3.0
@@ -527,9 +540,10 @@ def cmd_attack(_args: argparse.Namespace) -> int:
         print(f"Attaque déclenchée ({resp.get('count', 0)} Pokémon) !")
         return 0
     pid = read_pid()
-    if pid is not None:
+    sigusr1 = getattr(signal, "SIGUSR1", None)
+    if pid is not None and sigusr1 is not None:
         try:
-            os.kill(pid, signal.SIGUSR1)
+            os.kill(pid, sigusr1)
             print("Signal d'attaque (SIGUSR1) envoyé.")
             return 0
         except OSError:
@@ -1444,7 +1458,8 @@ def cmd_update_sprites(_args: argparse.Namespace) -> int:
 
 
 def cmd_menu(_args: argparse.Namespace) -> int:
-    return run_menu(str(Path.home() / ".local" / "bin" / "pokepet"))
+    cli_bin = "pokepet" if sys.platform == "win32" else str(Path.home() / ".local" / "bin" / "pokepet")
+    return run_menu(cli_bin)
 
 
 def cmd_complete_names(_args: argparse.Namespace) -> int:
