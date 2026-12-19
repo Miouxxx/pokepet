@@ -83,20 +83,24 @@ version: "2.0.0"
 | `pokepet bench [secondes]` | Mesure CPU %, RAM RSS, `queue_draw_area`/s et surfaces en cache | `pokepet bench` |
 | `pokepet doc` / `docs` | Synchronise cette documentation et l'ouvre dans Obsidian | `pokepet doc` |
 
-### Options utiles de `pokepet start`
+### Options utiles de `pokepet start` (et surcharges `--[no-]*`)
 ```bash
-pokepet start Dracaufeu Pikachu --windows --free-flight --real-scale # fenêtres, vol libre, taille réelle
-pokepet start Pikachu Évoli --corners --cursor-fade                  # gardiens d'angles + fade 25% sous curseur
-pokepet start --count 3 --gen 1,2 --type feu,eau --rarity-weights    # filtres avancés + rareté pondérée
-pokepet start Dracaufeu --speed 1.5 --opacity 0.85 # noms FR/EN/fuzzy, vitesse, opacité
-pokepet start Ectoplasma --tint "#89b4fa"          # teinte légère assortie au thème
-pokepet start --count 3 --favorites-only         # tirer uniquement parmi les favoris
-pokepet start --restore                          # restaurer exactement la dernière session
-pokepet start --count 2 --shuffle 5 --scale 3    # rotation toutes les 5 min, échelle x3
-pokepet start --count 2 --shiny-rate 1.0         # 100 % shiny garanti
-pokepet start --count 2 --floor-only             # marche limitée au sol uniquement
-pokepet start --count 2 --debug-overlay          # affiche périmètre, zones sales, fenêtres et vecteurs
+pokepet start Dracaufeu Pikachu                                   # défauts riches : free-flight, real-scale, effets visuels & RPG passifs
+pokepet start Dracaufeu --no-free-flight --no-real-scale          # surcharger n'importe quel défaut à la volée (persisté pour toggle)
+pokepet start Dracaufeu --sound --windows                         # activer le son shiny 8-bit et les fenêtres flottantes
+pokepet start Pikachu Évoli --corners --no-cursor-react           # gardiens d'angles sans réaction au curseur
+pokepet start --count 3 --gen 1,2 --type feu,eau --rarity-weights # filtres avancés + rareté pondérée
+pokepet start Dracaufeu --speed 1.5 --opacity 0.85                # noms FR/EN/fuzzy, vitesse, opacité
+pokepet start Ectoplasma --tint "#89b4fa" --no-night-tint         # teinte fixe personnalisée
+pokepet start --count 3 --favorites-only                          # tirer uniquement parmi les favoris
+pokepet start --restore                                           # restaurer exactement la dernière session
+pokepet start --count 2 --shuffle 5 --scale 3                     # rotation toutes les 5 min, échelle x3
+pokepet start --count 2 --shiny-rate 1.0                          # 100 % shiny garanti
+pokepet start --count 2 --floor-only                              # marche limitée au sol uniquement
+pokepet start --count 2 --debug-overlay                           # affiche périmètre, zones sales, fenêtres et vecteurs
 ```
+Flags booléens réversibles (`--flag` / `--no-flag`) disponibles sur `start` et `random` :
+`--[no-]free-flight`, `--[no-]real-scale`, `--[no-]sound`, `--[no-]shiny-notify`, `--[no-]shadows`, `--[no-]pokeball`, `--[no-]particles`, `--[no-]aura`, `--[no-]music`, `--[no-]cursor-react`, `--[no-]cursor-fade`, `--[no-]fullscreen-pause`, `--[no-]night-tint`, `--[no-]day-night`, `--[no-]evolutions`, `--[no-]wild`, `--[no-]berries`, `--[no-]windows`, `--[no-]screen-jumps`.
 
 ---
 
@@ -119,13 +123,13 @@ Exemple à ajouter dans `~/.config/hypr/hyprland.conf` (ou ton gestionnaire de r
 > Fichier généré automatiquement : `~/.config/pokepet/config.toml` (respecte `$XDG_CONFIG_HOME`)
 > Base SQLite (mode WAL) : `~/.local/share/pokepet/pokepet.db` (respecte `$XDG_DATA_HOME`)
 
-Toutes les options réseau, audio, météo ou intrusives sont **désactivées par défaut**. Sections principales :
-- `[general]` : `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale`, `debug_overlay`.
-- `[visuals]` : `shadows`, `mega_legendary_aura`, `type_particles`, `tint`, `night_tint`, `wallpaper_palette`, `lru_cache_size`.
-- `[behavior]` : `walk_on_windows` (off par défaut), `windows_floating_only` (on par défaut — ignore tiling et quasi plein écran en mode `--windows`), `screen_jumps` (off par défaut), `free_flight`, `day_night_cycle`, `cursor_reaction`, `cursor_fade`, `auto_pause_fullscreen`, `stealth_auto`, `battery_eco`.
-- `[rpg]` : `evolution_enabled`, `rarity_weights`, `wild_encounters`, `shiny_sound`, `shiny_notify`.
-- `[integrations]` : `music_dance`, `cpu_reaction`, `battery_reaction`, `dbus_notifications`, `weather_enabled`.
-- `[network]` : `web_enabled`, `webhook_enabled`, `mqtt_enabled`, `link_enabled`, `discord_rpc`.
+Les effets visuels, d'ambiance, système (auto-pause plein écran, stealth `auto`, mode éco batterie), vol libre (`free_flight`), taille proportionnelle (`real_scale`) et RPG passifs sont **activés par défaut**. Les options réseau, audio (`shiny_sound`), palette wallpaper, météo, clavier et sauts sur fenêtres tiling (`walk_on_windows`, `screen_jumps`) restent **désactivées par défaut**. Sections principales :
+- `[general]` : `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale` (`true`), `debug_overlay`.
+- `[visuals]` : `shadows` (`true`), `mega_legendary_aura` (`true`), `type_particles` (`true`), `pokeball_fx` (`true`), `tint`, `night_tint` (`true`), `wallpaper_palette` (`false`), `lru_cache_size`.
+- `[behavior]` : `walk_on_windows` (`false`), `windows_floating_only` (`true`), `screen_jumps` (`false`), `free_flight` (`true`), `day_night_cycle` (`true`), `cursor_reaction` (`true`), `cursor_fade` (`true`), `auto_pause_fullscreen` (`true`), `stealth_auto` (`true` → mode `"auto"`), `battery_eco` (`true`), `typing_reaction` (`false`).
+- `[rpg]` : `evolution_enabled` (`true`), `rarity_weights` (`false`), `wild_encounters` (`true`), `falling_berries` (`true`), `shiny_sound` (`false`), `shiny_notify` (`true`).
+- `[integrations]` : `music_dance` (`true`), `cpu_reaction`, `battery_reaction`, `dbus_notifications`, `weather_enabled` (`false`).
+- `[network]` : `web_enabled`, `webhook_enabled`, `mqtt_enabled`, `link_enabled`, `discord_rpc` (tous `false` par défaut).
 - `[docs]` : `obsidian_vault` (vide = auto-détection via `~/.config/obsidian/obsidian.json`), `obsidian_folder`.
 
 ---
@@ -145,7 +149,7 @@ Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatib
 - `pokepet/engine.py` — Contrôleur central `PokepetOverlay`, serveur socket Unix `$XDG_RUNTIME_DIR/pokepet.sock`, signaux.
 - `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian et CLI.
 - `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim (`~/.config/nvim/lua/pokepet.lua`), service systemd user, prototype C natif et packaging Arch.
-- `tests/` — Suite de tests permanente (`57` tests exécutés avec `pytest`).
+- `tests/` — Suite de tests permanente (`58` tests exécutés avec `pytest`).
 
 ---
 

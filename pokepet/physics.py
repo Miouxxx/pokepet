@@ -975,8 +975,8 @@ class PokemonPet:
 
         r = random.random()
         sleep_w = day_night_sleep_weight() if self.day_night_enabled else 1.0
-        sleep_thresh_walk = min(0.84, 0.45 + 0.20 * sleep_w)
-        sleep_thresh_idle = min(0.86, 0.64 + 0.16 * sleep_w)
+        sleep_thresh_walk = min(0.70, 0.40 + 0.14 * sleep_w)
+        sleep_thresh_idle = min(0.78, 0.56 + 0.12 * sleep_w)
         if self.state == self.STATE_WALK:
             if r < 0.40:
                 if self.friendship_points >= 20 and random.random() < 0.35:
@@ -1002,7 +1002,7 @@ class PokemonPet:
         elif self.state == self.STATE_SLEEP_ENTER:
             self.state = self.STATE_SLEEP
             self._switch_anim(self.sleep_anim_name)
-            self.state_timer_s = random.uniform(6.0, 14.0) * (1.3 if sleep_w > 1.5 else 1.0)
+            self.state_timer_s = random.uniform(6.0, 12.0) * (1.15 if sleep_w > 1.2 else 1.0)
             self.show_emotion("zzz", duration=2.2)
         elif self.state == self.STATE_SLEEP:
             self._begin_wake_or_next("walk" if r < 0.65 else "idle")

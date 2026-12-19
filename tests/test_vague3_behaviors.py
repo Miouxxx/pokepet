@@ -45,7 +45,11 @@ class TestVague3Behaviors(unittest.TestCase):
         self.assertTrue(is_night_time(23))
         self.assertTrue(is_night_time(2))
         self.assertFalse(is_night_time(14))
-        self.assertGreater(day_night_sleep_weight(23), day_night_sleep_weight(14))
+        night_w = day_night_sleep_weight(23)
+        day_w = day_night_sleep_weight(14)
+        self.assertGreater(night_w, day_w)
+        # Moderate night sleep bonus so Pokémon remain active even late at night
+        self.assertLessEqual(night_w, 1.6)
 
     def test_flying_or_levitating_detection(self) -> None:
         charizard = self.idx.resolve("charizard")

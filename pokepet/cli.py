@@ -160,6 +160,47 @@ def stop_daemon(quiet: bool = False) -> int:
     return 0
 
 
+# (config/state key, primary CLI flag, extra aliases, help text)
+TOGGLE_SPECS: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
+    ("free_flight", "--free-flight", (), "Vol libre sinusoïdal pour les Pokémon Vol/lévitants"),
+    ("real_scale", "--real-scale", (), "Échelle proportionnelle bornée selon la taille Pokédex"),
+    ("shiny_sound", "--sound", (), "Son rétro 8-bit à l'apparition d'un shiny"),
+    ("shiny_notify", "--shiny-notify", (), "Notification bureau à l'apparition d'un shiny"),
+    ("shadows", "--shadows", (), "Ombres portées natives *-Shadow.png"),
+    ("pokeball_fx", "--pokeball", (), "Animations d'apparition et de rappel en Poké Ball"),
+    ("type_particles", "--particles", (), "Micro-particules élémentaires d'ambiance"),
+    ("mega_legendary_aura", "--aura", (), "Aura subtile sur les Méga-Évolutions et Légendaires"),
+    ("music_dance", "--music", (), "Danse sur la musique via playerctl/MPRIS"),
+    ("cursor_reaction", "--cursor-react", ("--cursor-reaction",), "Réaction et esquive du curseur (100%% click-through)"),
+    ("cursor_fade", "--cursor-fade", (), "Réduire l'opacité à ~25%% quand la souris est à moins de 60 px"),
+    ("auto_pause_fullscreen", "--fullscreen-pause", (), "Pause automatique 0%% CPU en plein écran"),
+    ("night_tint", "--night-tint", (), "Teinte nocturne douce automatique après 23h"),
+    ("day_night_cycle", "--day-night", (), "Rythme jour/nuit (bonus de sommeil modéré la nuit)"),
+    ("evolution_enabled", "--evolutions", (), "Évolutions progressives dans le temps passé à l'écran"),
+    ("wild_encounters", "--wild", (), "Rencontres sauvages capturables"),
+    ("falling_berries", "--berries", (), "Baies pixel-art qui tombent périodiquement"),
+    ("walk_on_windows", "--windows", (), "Marcher/sauter sur les fenêtres flottantes visibles (ignore le tiling)"),
+    ("screen_jumps", "--screen-jumps", (), "Sauts/chutes traversant le milieu de l'écran (ex. lâcher le plafond)"),
+)
+
+
+def _extract_toggles_from_dict(data: dict[str, Any]) -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    for key, *_ in TOGGLE_SPECS:
+        if key in data and data[key] is not None:
+            out[key] = bool(data[key])
+    return out
+
+
+def _extract_toggles_from_args(args: argparse.Namespace) -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    for key, *_ in TOGGLE_SPECS:
+        val = getattr(args, key, None)
+        if val is not None:
+            out[key] = bool(val)
+    return out
+
+
 def spawn_daemon(
     targets: list[str],
     count: int = 0,
@@ -173,12 +214,13 @@ def spawn_daemon(
     speed: float = 1.0,
     opacity: float | None = None,
     tint: str | None = None,
-    walk_on_windows: bool = False,
-    free_flight: bool = False,
-    real_scale: bool = False,
+    walk_on_windows: bool | None = None,
+    free_flight: bool | None = None,
+    real_scale: bool | None = None,
     corners: bool = False,
-    cursor_reaction: bool = False,
-    cursor_fade: bool = False,
+    cursor_reaction: bool | None = None,
+    cursor_fade: bool | None = None,
+    toggles: dict[str, bool | None] | None = None,
     gen: str = "",
     poke_type: str = "",
     megas: bool = False,
@@ -205,18 +247,24 @@ def spawn_daemon(
             cmd.extend(["--opacity", str(opacity)])
         if tint:
             cmd.extend(["--tint", str(tint)])
-    if walk_on_windows:
-        cmd.append("--windows")
-    if free_flight:
-        cmd.append("--free-flight")
-    if real_scale:
-        cmd.append("--real-scale")
+    merged_toggles: dict[str, bool | None] = dict(toggles or {})
+    for k, v in (
+        ("walk_on_windows", walk_on_windows),
+        ("free_flight", free_flight),
+        ("real_scale", real_scale),
+        ("cursor_reaction", cursor_reaction),
+        ("cursor_fade", cursor_fade),
+    ):
+        if v is not None and k not in merged_toggles:
+            merged_toggles[k] = v
+    for key, flag, _aliases, _help in TOGGLE_SPECS:
+        val = merged_toggles.get(key)
+        if val is True:
+            cmd.append(flag)
+        elif val is False:
+            cmd.append("--no-" + flag[2:])
     if corners:
         cmd.append("--corners")
-    if cursor_reaction:
-        cmd.append("--cursor-reaction")
-    if cursor_fade:
-        cmd.append("--cursor-fade")
     if gen:
         cmd.extend(["--gen", gen])
     if poke_type:
@@ -333,6 +381,7 @@ def print_procedural_walk_notes(names: list[str]) -> None:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
+    toggles = _extract_toggles_from_args(args)
     if is_running():
         if args.foreground or args.restore:
             stop_daemon(quiet=True)
@@ -355,6 +404,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                         "favorites_only": args.favorites_only,
                         "opacity": args.opacity,
                         "tint": args.tint,
+                        **toggles,
                     }
                 )
                 if resp and resp.get("ok"):
@@ -401,12 +451,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         speed=args.speed,
         opacity=args.opacity,
         tint=args.tint,
-        walk_on_windows=args.windows,
-        free_flight=args.free_flight,
-        real_scale=args.real_scale,
         corners=args.corners,
-        cursor_reaction=args.cursor_reaction,
-        cursor_fade=args.cursor_fade,
+        toggles=toggles,
         gen=args.gen,
         poke_type=args.poke_type,
         megas=args.megas,
@@ -448,6 +494,10 @@ def cmd_toggle(args: argparse.Namespace) -> int:
     except (TypeError, ValueError):
         shiny_rate = DEFAULT_SHINY_RATE
     floor_only = bool(cfg.get("floor_only", False))
+    speed = float(cfg.get("speed_multiplier", 1.0))
+    opacity = float(cfg["opacity"]) if cfg.get("opacity") is not None else None
+    tint = str(cfg.get("tint") or "") or None
+    toggles = _extract_toggles_from_dict(cfg)
     if not ids and count <= 0:
         count = 1
     return spawn_daemon(
@@ -458,6 +508,10 @@ def cmd_toggle(args: argparse.Namespace) -> int:
         shuffle=shuffle,
         shiny_rate=shiny_rate,
         floor_only=floor_only,
+        speed=speed,
+        opacity=opacity,
+        tint=tint,
+        toggles=toggles,
     )
 
 
@@ -479,6 +533,7 @@ def cmd_attack(_args: argparse.Namespace) -> int:
 
 
 def cmd_random(args: argparse.Namespace) -> int:
+    cli_toggles = _extract_toggles_from_args(args)
     st = send_ipc({"cmd": "status"}, timeout=0.6)
     if st and st.get("ok"):
         count = args.count if args.count is not None else max(1, len(st.get("pets", [])))
@@ -488,6 +543,7 @@ def cmd_random(args: argparse.Namespace) -> int:
         effective_shiny = args.shiny_rate if args.shiny_rate is not None else cur_shiny
         cur_floor = bool(st.get("floor_only", False))
         if args.scale is not None and abs(float(st.get("scale", 2.0)) - float(args.scale)) > 1e-6:
+            merged_toggles = {**_extract_toggles_from_dict(st), **cli_toggles}
             stop_daemon(quiet=True)
             return spawn_daemon(
                 targets=[],
@@ -496,8 +552,9 @@ def cmd_random(args: argparse.Namespace) -> int:
                 shuffle=effective_shuffle,
                 shiny_rate=effective_shiny,
                 floor_only=cur_floor,
+                toggles=merged_toggles,
             )
-        payload: dict[str, Any] = {"cmd": "replace", "random": True, "count": count}
+        payload: dict[str, Any] = {"cmd": "replace", "random": True, "count": count, **cli_toggles}
         if args.shuffle is not None:
             payload["shuffle"] = args.shuffle
         if args.shiny_rate is not None:
@@ -533,6 +590,7 @@ def cmd_random(args: argparse.Namespace) -> int:
         else float(cfg.get("shiny_rate", DEFAULT_SHINY_RATE))
     )
     floor_only = bool(cfg.get("floor_only", False))
+    merged_toggles = {**_extract_toggles_from_dict(cfg), **cli_toggles}
     return spawn_daemon(
         targets=[],
         count=count,
@@ -540,6 +598,7 @@ def cmd_random(args: argparse.Namespace) -> int:
         shuffle=shuffle,
         shiny_rate=shiny_rate,
         floor_only=floor_only,
+        toggles=merged_toggles,
         favorites_only=args.favorites_only,
         gen=args.gen,
         poke_type=args.poke_type,
@@ -647,10 +706,12 @@ def cmd_status(_args: argparse.Namespace) -> int:
         if st.get("walk_on_windows")
         else ""
     )
+    ff_txt = f", free-flight={'on' if st.get('free_flight') else 'off'}"
+    rs_txt = f", real-scale={'on' if st.get('real_scale') else 'off'}"
     print(
         f"Statut : actif (PID {st['pid']}, scale={st['scale']}{spd_txt}{op_txt}{tint_txt}, "
         f"layer={st['layer']}, mode={mode}, shiny_rate={format_shiny_rate(shiny_rate)}, "
-        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{win_txt}{dbg_txt}{pause_txt})"
+        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{ff_txt}{rs_txt}{win_txt}{dbg_txt}{pause_txt})"
     )
     if monitors:
         segs = " | ".join(
@@ -1529,41 +1590,20 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
         default=c.tint,
         help="Teinte de couleur légère #rrggbb (ex: #89b4fa)",
     )
-    p_start.add_argument(
-        "--windows",
-        action="store_true",
-        default=c.walk_on_windows,
-        help="Marcher/sauter sur les fenêtres flottantes visibles (ignore le tiling par défaut)",
-    )
-    p_start.add_argument(
-        "--free-flight",
-        action="store_true",
-        default=c.free_flight,
-        help="Vol libre sinusoïdal pour les Pokémon Vol/lévitants",
-    )
-    p_start.add_argument(
-        "--real-scale",
-        action="store_true",
-        default=c.real_scale,
-        help="Échelle proportionnelle à la taille Pokédex (bornée)",
-    )
+    for key, flag, aliases, help_text in TOGGLE_SPECS:
+        p_start.add_argument(
+            flag,
+            *aliases,
+            dest=key,
+            action=argparse.BooleanOptionalAction,
+            default=getattr(c, key),
+            help=help_text,
+        )
     p_start.add_argument(
         "--corners",
         action="store_true",
         default=False,
         help="Mode gardiens d'angles (Pokémon sédentaires dans les coins)",
-    )
-    p_start.add_argument(
-        "--cursor-reaction",
-        action="store_true",
-        default=c.cursor_reaction,
-        help="Activer la réaction et l'esquive du curseur (100%% click-through)",
-    )
-    p_start.add_argument(
-        "--cursor-fade",
-        action="store_true",
-        default=c.cursor_fade,
-        help="Réduire l'opacité à ~25%% quand la souris est à moins de 60 px",
     )
     p_start.add_argument("--gen", type=str, default="", help="Filtrer par générations (ex: 1,2,3)")
     p_start.add_argument("--type", dest="poke_type", type=str, default="", help="Filtrer par types FR/EN (ex: feu,eau)")
@@ -1617,6 +1657,15 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
     p_random.add_argument("--legendaries", action="store_true", default=False, help="Uniquement Légendaires/Fabuleux")
     p_random.add_argument("--rarity-weights", action="store_true", default=c.rarity_weights, help="Pondérer rareté")
     p_random.add_argument("--weather", action="store_true", default=c.weather_enabled, help="Biaiser selon la météo locale")
+    for key, flag, aliases, help_text in TOGGLE_SPECS:
+        p_random.add_argument(
+            flag,
+            *aliases,
+            dest=key,
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help=help_text,
+        )
     p_random.set_defaults(func=cmd_random)
 
     p_shuffle = sub.add_parser("shuffle", help="Modifier ou désactiver la rotation automatique à chaud")

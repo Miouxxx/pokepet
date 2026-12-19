@@ -11,7 +11,8 @@ from typing import Any
 from . import CONFIG_FILE
 
 DEFAULT_CONFIG_TOML = """# Pokepet — Configuration utilisateur (~/.config/pokepet/config.toml)
-# Les fonctionnalités gourmandes ou intrusives sont désactivées par défaut.
+# Les effets visuels, d'ambiance et RPG passifs sont activés par défaut ;
+# les fonctions réseau, audio, météo, clavier et sauts sur fenêtres tiling restent désactivées.
 
 [general]
 scale = 2.0
@@ -21,65 +22,67 @@ shuffle_minutes = 0.0      # 0 = désactivé, ex: 5 ou 0.5
 shiny_rate = 0.1           # 0.1 = 1 chance sur 10 par défaut
 speed_multiplier = 1.0     # multiplicateur global de vitesse
 opacity = 1.0              # opacité globale (0.1 .. 1.0)
-real_scale = false         # échelle proportionnelle à la taille Pokédex
+real_scale = true          # échelle proportionnelle bornée selon la taille Pokédex (#10)
 debug_overlay = false      # afficher périmètre, zones sales et vecteurs
 
 [visuals]
-shadows = true             # ombres portées *-Shadow.png
-mega_legendary_aura = true # aura subtile sur Méga-Évolutions et Légendaires
-type_particles = false     # micro-particules élémentaires d'ambiance
+shadows = true             # ombres portées natives *-Shadow.png (#79)
+mega_legendary_aura = true # aura subtile sur Méga-Évolutions et Légendaires (#80)
+type_particles = true      # micro-particules élémentaires discrètes (#81)
+pokeball_fx = true         # animations d'apparition et de rappel en Poké Ball (#11)
 tint = ""                  # teinte hex légère optionnelle (ex: "#aabbff")
-night_tint = false         # assombrissement doux automatique après 23h
-wallpaper_palette = false  # biaiser le tirage selon la palette du wallpaper
+night_tint = true          # assombrissement nocturne doux automatique après 23h (#61)
+wallpaper_palette = false  # biaiser le tirage selon la palette du wallpaper (#62, off par défaut)
 lru_cache_size = 256       # nombre max de surfaces Cairo pré-scalées en cache
 
 [behavior]
 walk_on_windows = false       # marcher/sauter sur le bord supérieur des fenêtres (off par défaut pour tiling Hyprland)
 windows_floating_only = true  # en mode --windows, ignorer les fenêtres en tiling et quasi plein écran
 screen_jumps = false          # sauts paraboliques et chutes libres traversant le milieu de l'écran (ex. lâcher le plafond)
-free_flight = false           # vol sinusoïdal pour Pokémon Vol/lévitants
-day_night_cycle = true     # siestes plus fréquentes la nuit
-cursor_reaction = false    # réagir à la proximité du curseur (click-through)
-cursor_fade = false        # réduire l'opacité à ~25% sous le curseur
-auto_pause_fullscreen = true
-stealth_auto = false       # masquer automatiquement lors d'un partage d'écran
-battery_eco = true         # 24 FPS sur batterie, 50/60 FPS sur secteur
-typing_reaction = false    # désactivé par défaut (sans keylogger)
+free_flight = true            # vol libre sinusoïdal pour Pokémon Vol/lévitants (#4)
+day_night_cycle = true        # rythme jour/nuit avec bonus de sommeil modéré la nuit (#6)
+cursor_reaction = true        # réaction légère au curseur 100 % click-through (#16)
+cursor_fade = true            # opacité intelligente ~25 % sous le curseur (#28)
+auto_pause_fullscreen = true  # pause automatique 0 % CPU sur fenêtre plein écran (#23)
+stealth_auto = true           # mode stealth "auto" : masquer lors d'un partage d'écran / OBS (#24)
+battery_eco = true            # 24 FPS sur batterie, 50/60 FPS sur secteur (#55)
+typing_reaction = false       # désactivé par défaut (sans keylogger #20)
 
 [rpg]
-evolution_enabled = false  # évolution dans le temps passé à l'écran
+evolution_enabled = true   # évolutions dans le temps passé à l'écran (#32)
 rarity_weights = false     # rendre Légendaires/Méga plus rares en aléatoire
-wild_encounters = false    # rencontres sauvages capturables
-shiny_sound = false        # son rétro 8-bit à l'apparition d'un shiny
+wild_encounters = true     # rencontres sauvages capturables via `pokepet catch` (#37)
+falling_berries = true     # baies pixel-art qui tombent occasionnellement (#42)
+shiny_sound = false        # son rétro 8-bit à l'apparition d'un shiny (#31, off par défaut, --sound)
 shiny_sound_volume = 0.35  # 0.0 .. 1.0
-shiny_notify = false       # notification bureau à l'apparition d'un shiny
+shiny_notify = true        # notification bureau à l'apparition d'un shiny (#76, silencieux si notify-send absent)
 
 [integrations]
-music_dance = false        # danse sur la musique via playerctl/MPRIS
+music_dance = true         # danse sur la musique via playerctl/MPRIS (#49)
 cpu_reaction = false       # réaction à la charge CPU/GPU
 battery_reaction = false   # réaction batterie/chargeur
 dbus_notifications = false # réaction aux notifications bureau
-weather_enabled = false    # biais météo Open-Meteo (cache 30 min)
+weather_enabled = false    # biais météo Open-Meteo (#46, off par défaut)
 weather_lat = 48.8566
 weather_lon = 2.3522
 
 [network]
-web_enabled = false        # mini-API HTTP + interface mobile
+web_enabled = false        # mini-API HTTP + interface mobile (#99, off par défaut)
 web_host = "127.0.0.1"
 web_port = 8765
-webhook_enabled = false    # endpoint webhook homelab
+webhook_enabled = false    # endpoint webhook homelab (#57, off par défaut)
 webhook_port = 8766
-mqtt_enabled = false
+mqtt_enabled = false       # bridge MQTT (#57, off par défaut)
 mqtt_host = "127.0.0.1"
 mqtt_port = 1883
 mqtt_topic = "pokepet/events"
-link_enabled = false       # traversée multi-PC (pokepet link)
+link_enabled = false       # traversée multi-PC (pokepet link #100, off par défaut)
 link_host = "0.0.0.0"
 link_port = 8767
 link_secret = ""
 link_peer = ""
 link_edge = "RIGHT"
-discord_rpc = false        # Discord Rich Presence local
+discord_rpc = false        # Discord Rich Presence local (#101, off par défaut)
 
 [docs]
 obsidian_vault = ""        # vide = détection auto via ~/.config/obsidian/obsidian.json
@@ -107,37 +110,40 @@ class PokepetConfig:
     shiny_rate: float = 0.1
     speed_multiplier: float = 1.0
     opacity: float = 1.0
-    real_scale: bool = False
+    real_scale: bool = True
     debug_overlay: bool = False
     # visuals
     shadows: bool = True
     mega_legendary_aura: bool = True
-    type_particles: bool = False
+    type_particles: bool = True
+    pokeball_fx: bool = True
     tint: str = ""
-    night_tint: bool = False
+    night_tint: bool = True
     wallpaper_palette: bool = False
     lru_cache_size: int = 256
     # behavior
     walk_on_windows: bool = False
     windows_floating_only: bool = True
     screen_jumps: bool = False
-    free_flight: bool = False
+    free_flight: bool = True
     day_night_cycle: bool = True
-    cursor_reaction: bool = False
-    cursor_fade: bool = False
+    cursor_reaction: bool = True
+    cursor_fade: bool = True
     auto_pause_fullscreen: bool = True
-    stealth_auto: bool = False
+    stealth_auto: bool = True
+    stealth_mode: str = "auto"
     battery_eco: bool = True
     typing_reaction: bool = False
     # rpg
-    evolution_enabled: bool = False
+    evolution_enabled: bool = True
     rarity_weights: bool = False
-    wild_encounters: bool = False
+    wild_encounters: bool = True
+    falling_berries: bool = True
     shiny_sound: bool = False
     shiny_sound_volume: float = 0.35
-    shiny_notify: bool = False
+    shiny_notify: bool = True
     # integrations
-    music_dance: bool = False
+    music_dance: bool = True
     cpu_reaction: bool = False
     battery_reaction: bool = False
     dbus_notifications: bool = False
@@ -234,6 +240,17 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
     if raw_walk_windows is None:
         raw_walk_windows = beh.get("windows", False)
 
+    if "stealth" in beh:
+        raw_st = str(beh.get("stealth", "auto")).strip().lower()
+        stealth_mode = raw_st if raw_st in ("auto", "on", "off") else "auto"
+        stealth_auto = stealth_mode == "auto"
+    elif "stealth_auto" in beh:
+        stealth_auto = bool(beh.get("stealth_auto", True))
+        stealth_mode = "auto" if stealth_auto else "off"
+    else:
+        stealth_auto = True
+        stealth_mode = "auto"
+
     return PokepetConfig(
         scale=_clamp_float(gen.get("scale", 2.0), 0.5, 8.0, 2.0),
         layer=layer,
@@ -242,33 +259,36 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
         shiny_rate=_clamp_float(gen.get("shiny_rate", 0.1), 0.0, 1.0, 0.1),
         speed_multiplier=_clamp_float(gen.get("speed_multiplier", 1.0), 0.1, 5.0, 1.0),
         opacity=_clamp_float(gen.get("opacity", 1.0), 0.1, 1.0, 1.0),
-        real_scale=bool(gen.get("real_scale", False)),
+        real_scale=bool(gen.get("real_scale", True)),
         debug_overlay=bool(gen.get("debug_overlay", False)),
         shadows=bool(vis.get("shadows", True)),
         mega_legendary_aura=bool(vis.get("mega_legendary_aura", True)),
-        type_particles=bool(vis.get("type_particles", False)),
+        type_particles=bool(vis.get("type_particles", True)),
+        pokeball_fx=bool(vis.get("pokeball_fx", True)),
         tint=str(vis.get("tint", "")).strip(),
-        night_tint=bool(vis.get("night_tint", False)),
+        night_tint=bool(vis.get("night_tint", True)),
         wallpaper_palette=bool(vis.get("wallpaper_palette", False)),
         lru_cache_size=max(32, min(4096, int(vis.get("lru_cache_size", 256) or 256))),
         walk_on_windows=bool(raw_walk_windows),
         windows_floating_only=bool(beh.get("windows_floating_only", True)),
         screen_jumps=bool(beh.get("screen_jumps", False)),
-        free_flight=bool(beh.get("free_flight", False)),
+        free_flight=bool(beh.get("free_flight", True)),
         day_night_cycle=bool(beh.get("day_night_cycle", True)),
-        cursor_reaction=bool(beh.get("cursor_reaction", False)),
-        cursor_fade=bool(beh.get("cursor_fade", False)),
+        cursor_reaction=bool(beh.get("cursor_reaction", True)),
+        cursor_fade=bool(beh.get("cursor_fade", True)),
         auto_pause_fullscreen=bool(beh.get("auto_pause_fullscreen", True)),
-        stealth_auto=bool(beh.get("stealth_auto", False)),
+        stealth_auto=stealth_auto,
+        stealth_mode=stealth_mode,
         battery_eco=bool(beh.get("battery_eco", True)),
         typing_reaction=bool(beh.get("typing_reaction", False)),
-        evolution_enabled=bool(rpg.get("evolution_enabled", False)),
+        evolution_enabled=bool(rpg.get("evolution_enabled", True)),
         rarity_weights=bool(rpg.get("rarity_weights", False)),
-        wild_encounters=bool(rpg.get("wild_encounters", False)),
+        wild_encounters=bool(rpg.get("wild_encounters", True)),
+        falling_berries=bool(rpg.get("falling_berries", True)),
         shiny_sound=bool(rpg.get("shiny_sound", False)),
         shiny_sound_volume=_clamp_float(rpg.get("shiny_sound_volume", 0.35), 0.0, 1.0, 0.35),
-        shiny_notify=bool(rpg.get("shiny_notify", False)),
-        music_dance=bool(integ.get("music_dance", False)),
+        shiny_notify=bool(rpg.get("shiny_notify", True)),
+        music_dance=bool(integ.get("music_dance", True)),
         cpu_reaction=bool(integ.get("cpu_reaction", False)),
         battery_reaction=bool(integ.get("battery_reaction", False)),
         dbus_notifications=bool(integ.get("dbus_notifications", False)),

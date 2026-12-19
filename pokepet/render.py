@@ -751,7 +751,7 @@ class MonitorOverlayWindow(Gtk.Window):
 
     def _draw_mega_legendary_aura(self, cr: cairo.Context, pet: PokemonPet, fw: int, fh: int, scale: float) -> None:
         """Subtle pixel-art halo behind Mega Evolutions & Legendaries (#80)."""
-        if not self.engine.config.mega_legendary_aura or not pet.is_mega_or_legendary:
+        if not getattr(self.engine, "mega_legendary_aura", self.engine.config.mega_legendary_aura) or not pet.is_mega_or_legendary:
             return
         pulse = 0.5 + 0.5 * math.sin(pet.aura_phase)
         is_mega = "mega" in str(pet.pack.entry.get("form") or "").lower()
@@ -1130,7 +1130,7 @@ class MonitorOverlayWindow(Gtk.Window):
         show_labels = time.monotonic() < getattr(self.engine, "labels_until", 0.0)
         tint_rgb = getattr(self.engine, "tint_rgb", None)
         surface_cache: ScaledSurfaceCache | None = getattr(self.engine, "scaled_cache", None)
-        use_shadows = bool(self.engine.config.shadows)
+        use_shadows = bool(getattr(self.engine, "shadows", self.engine.config.shadows))
 
         # Deterministic Z-order (#86)
         ordered_pets = sorted(pets, key=lambda p: p.z_order)

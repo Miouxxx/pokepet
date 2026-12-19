@@ -126,9 +126,22 @@ class PokepetOverlay:
         screen_jumps: bool | None = None,
         free_flight: bool | None = None,
         real_scale: bool | None = None,
+        shiny_sound: bool | None = None,
+        shiny_notify: bool | None = None,
+        shadows: bool | None = None,
+        pokeball_fx: bool | None = None,
+        type_particles: bool | None = None,
+        mega_legendary_aura: bool | None = None,
+        music_dance: bool | None = None,
         corner_guardians: bool = False,
         cursor_reaction: bool | None = None,
         cursor_fade: bool | None = None,
+        auto_pause_fullscreen: bool | None = None,
+        night_tint: bool | None = None,
+        day_night_cycle: bool | None = None,
+        evolution_enabled: bool | None = None,
+        wild_encounters: bool | None = None,
+        falling_berries: bool | None = None,
         filter_gens: set[int] | None = None,
         filter_types: set[str] | None = None,
         megas_only: bool = False,
@@ -183,6 +196,25 @@ class PokepetOverlay:
         self.screen_jumps: bool = bool(self.config.screen_jumps if screen_jumps is None else screen_jumps)
         self.free_flight: bool = bool(self.config.free_flight if free_flight is None else free_flight)
         self.real_scale: bool = bool(self.config.real_scale if real_scale is None else real_scale)
+        self.shiny_sound: bool = bool(self.config.shiny_sound if shiny_sound is None else shiny_sound)
+        self.shiny_notify: bool = bool(self.config.shiny_notify if shiny_notify is None else shiny_notify)
+        self.shadows: bool = bool(self.config.shadows if shadows is None else shadows)
+        self.pokeball_fx: bool = bool(self.config.pokeball_fx if pokeball_fx is None else pokeball_fx)
+        self.type_particles: bool = bool(self.config.type_particles if type_particles is None else type_particles)
+        self.mega_legendary_aura: bool = bool(
+            self.config.mega_legendary_aura if mega_legendary_aura is None else mega_legendary_aura
+        )
+        self.music_dance: bool = bool(self.config.music_dance if music_dance is None else music_dance)
+        self.auto_pause_fullscreen: bool = bool(
+            self.config.auto_pause_fullscreen if auto_pause_fullscreen is None else auto_pause_fullscreen
+        )
+        self.night_tint: bool = bool(self.config.night_tint if night_tint is None else night_tint)
+        self.day_night_cycle: bool = bool(self.config.day_night_cycle if day_night_cycle is None else day_night_cycle)
+        self.evolution_enabled: bool = bool(
+            self.config.evolution_enabled if evolution_enabled is None else evolution_enabled
+        )
+        self.wild_encounters: bool = bool(self.config.wild_encounters if wild_encounters is None else wild_encounters)
+        self.falling_berries: bool = bool(self.config.falling_berries if falling_berries is None else falling_berries)
         self.visible_windows: list[WindowRect] = []
         self._win_refresh_at: float = 0.0
         self._win_dirty: bool = True
@@ -203,7 +235,7 @@ class PokepetOverlay:
         self._grabbed_pet: PokemonPet | None = None
         self._grab_last_pos: tuple[float, float, float] | None = None
         self._fullscreen_hidden: bool = False
-        self.stealth_mode: str = "auto" if self.config.stealth_auto else "off"
+        self.stealth_mode: str = self.config.stealth_mode
         self._stealth_hidden: bool = False
         self._stealth_check_at: float = 0.0
         self._windows_hidden: bool = False
@@ -228,6 +260,7 @@ class PokepetOverlay:
         self._team_rotation_source_id: int | None = None
         self._friendship_flush_at: float = time.monotonic() + 30.0
         self._wild_spawn_at: float = time.monotonic() + random.uniform(90.0, 180.0)
+        self._berry_spawn_at: float = time.monotonic() + random.uniform(120.0, 260.0)
 
         # Vague 6: system & dev integrations (#47-#58, #60-#63)
         ensure_userdata_layout()
@@ -252,7 +285,7 @@ class PokepetOverlay:
         self._link_cooldown_until: float = 0.0
         self._discord_rpc: DiscordRichPresence | None = None
         self._discord_next_at: float = 0.0
-        if not self.tint_str and self.config.night_tint:
+        if not self.tint_str and self.night_tint:
             nt = night_tint_hex()
             if nt:
                 self.tint_str = nt
@@ -522,7 +555,7 @@ class PokepetOverlay:
                 dirty = True
 
         # Music dance via playerctl (#49)
-        if self.config.music_dance and is_music_playing():
+        if self.music_dance and is_music_playing():
             for p in self.pets:
                 if p.state in (PokemonPet.STATE_WALK, PokemonPet.STATE_IDLE):
                     p.show_emotion("note", duration=1.8)
@@ -530,7 +563,7 @@ class PokepetOverlay:
             dirty = True
 
         # Auto night tint after 23h (#61)
-        if self.config.night_tint and not self.config.tint:
+        if self.night_tint and not self.config.tint:
             nt = night_tint_hex()
             if nt != self.tint_str:
                 self.tint_str = nt
@@ -580,7 +613,7 @@ class PokepetOverlay:
             self._win_dirty = True
         elif event_name == "fullscreen":
             self._win_dirty = True
-            if self.config.auto_pause_fullscreen:
+            if self.auto_pause_fullscreen:
                 # payload is "1" (enter fullscreen) or "0" (exit fullscreen)
                 is_fs = payload.strip() == "1"
                 if not is_fs:
@@ -609,7 +642,7 @@ class PokepetOverlay:
                             resolved.append(e)
                     if resolved:
                         self.set_pets_from_entries(resolved, spread=True, record_source=f"workspace:{ws_id}")
-                if self.config.auto_pause_fullscreen:
+                if self.auto_pause_fullscreen:
                     clients = query_hyprland_clients(active_workspaces_only=True)
                     self._fullscreen_hidden = any(c.fullscreen for c in clients)
                     self._sync_overlay_visibility()
@@ -907,10 +940,10 @@ class PokepetOverlay:
             s=s,
             scale=self.scale,
             speed_multiplier=self.speed_multiplier,
-            type_particles=self.config.type_particles,
+            type_particles=self.type_particles,
             real_scale=self.real_scale,
-            day_night_cycle=self.config.day_night_cycle,
-            spawn_fx=spawn_fx,
+            day_night_cycle=self.day_night_cycle,
+            spawn_fx=bool(spawn_fx and self.pokeball_fx),
         )
         pet.corner_guardian = self.corner_guardians
         if self.db is not None:
@@ -921,18 +954,20 @@ class PokepetOverlay:
                 pet.nickname = str(fr.get("nickname") or "")
             except Exception:
                 pass
-        if not spawn_fx and random.random() < 0.25:
+        if not (spawn_fx and self.pokeball_fx) and random.random() < 0.25:
             pet.trigger_peek(1.1)
         if self.track.total_length > 1.0:
             pet.sync_edge(self.track.pose_at(pet.s).edge)
         if pet.is_shiny:
-            if self.config.shiny_sound:
+            if self.shiny_sound:
                 play_shiny_chime(self.config.shiny_sound_volume)
-            if self.config.shiny_notify:
+            if self.shiny_notify:
                 notify_shiny_encounter(entry, self.index.sprite_dir(entry), ultra_shiny=pet.is_ultra_shiny)
         return pet
 
     def _emit_recall_fx(self, pet: PokemonPet) -> None:
+        if not self.pokeball_fx:
+            return
         pose = pet.world_pose(self.track)
         self.recall_fxs.append(PokeballFX(kind="recall", age=0.0, duration=0.45, gx=pose.x, gy=pose.y, edge=pose.edge))
         if len(self.recall_fxs) > 12:
@@ -1111,6 +1146,9 @@ class PokepetOverlay:
                 or pet.hp_ratio is not None
                 or pet.pokeball_fx is not None
                 or bool(pet.attack_particles)
+                or bool(pet.ambient_particles)
+                or bool(pet.dust_particles)
+                or bool(pet.heart_particles)
             )
             extra_pad = (
                 (46.0 if (show_labels or pet.emotion_bubble is not None) else 24.0) * pet_scale
@@ -1446,6 +1484,25 @@ class PokepetOverlay:
             "tint": self.tint_str,
             "favorites_only": self.favorites_only,
             "paused": self.paused,
+            "free_flight": self.free_flight,
+            "real_scale": self.real_scale,
+            "shiny_sound": self.shiny_sound,
+            "shiny_notify": self.shiny_notify,
+            "shadows": self.shadows,
+            "pokeball_fx": self.pokeball_fx,
+            "type_particles": self.type_particles,
+            "mega_legendary_aura": self.mega_legendary_aura,
+            "music_dance": self.music_dance,
+            "cursor_reaction": self.cursor_reaction,
+            "cursor_fade": self.cursor_fade,
+            "auto_pause_fullscreen": self.auto_pause_fullscreen,
+            "night_tint": self.night_tint,
+            "day_night_cycle": self.day_night_cycle,
+            "evolution_enabled": self.evolution_enabled,
+            "wild_encounters": self.wild_encounters,
+            "falling_berries": self.falling_berries,
+            "walk_on_windows": self.walk_on_windows,
+            "screen_jumps": self.screen_jumps,
             "ids": [p.pack.id for p in self.pets],
         }
         full_session = {
@@ -1783,7 +1840,7 @@ class PokepetOverlay:
                 rev.evolution_flash_s = 0.65
                 self.pets[idx] = rev
                 dirty = True
-            elif self.config.evolution_enabled and not p.everstone and p.screen_time_s >= 300.0:
+            elif self.evolution_enabled and not p.everstone and p.screen_time_s >= 300.0:
                 nxt = find_next_evolution(p.pack.entry, self.index)
                 if nxt is not None and get_dedup_key(nxt) not in self.active_dedup_keys():
                     evolved = self._make_pet(nxt, s=p.s, spawn_fx=False)
@@ -1797,7 +1854,7 @@ class PokepetOverlay:
                     self._save_state()
                     dirty = True
 
-        # 5. Periodic friendship flush (#36) & optional wild encounter (#37)
+        # 5. Periodic friendship flush (#36), optional wild encounter (#37) & passive falling berries (#42)
         if now >= self._friendship_flush_at:
             self._friendship_flush_at = now + 30.0
             if self.db is not None:
@@ -1807,10 +1864,15 @@ class PokepetOverlay:
                         self.db.update_friendship(dedup_key_str(p.pack.entry), add_points=1, add_seconds=30.0)
                     except Exception:
                         pass
-        if self.config.wild_encounters and now >= self._wild_spawn_at:
+        if self.wild_encounters and now >= self._wild_spawn_at:
             self._wild_spawn_at = now + random.uniform(120.0, 240.0)
             if not any(p.is_wild for p in self.pets):
                 self.spawn_wild_encounter()
+                dirty = True
+        if self.falling_berries and now >= self._berry_spawn_at:
+            self._berry_spawn_at = now + random.uniform(150.0, 300.0)
+            if self.pets and not self.berries:
+                self.drop_berry()
                 dirty = True
 
         return dirty
@@ -2558,6 +2620,33 @@ class PokepetOverlay:
                 t_raw = str(req["tint"]).strip()
                 self.tint_str = "" if t_raw.lower() in ("off", "none") else t_raw
                 self.tint_rgb = parse_hex_tint(self.tint_str)
+            for toggle_key in (
+                "free_flight",
+                "real_scale",
+                "shiny_sound",
+                "shiny_notify",
+                "shadows",
+                "pokeball_fx",
+                "type_particles",
+                "mega_legendary_aura",
+                "music_dance",
+                "cursor_reaction",
+                "cursor_fade",
+                "auto_pause_fullscreen",
+                "night_tint",
+                "day_night_cycle",
+                "evolution_enabled",
+                "wild_encounters",
+                "falling_berries",
+                "walk_on_windows",
+                "screen_jumps",
+            ):
+                if toggle_key in req and req[toggle_key] is not None:
+                    setattr(self, toggle_key, bool(req[toggle_key]))
+            if "walk_on_windows" in req and req["walk_on_windows"] is not None:
+                self._win_dirty = True
+                if not self.walk_on_windows:
+                    self.visible_windows = []
 
             effective_rate = self.shiny_rate if new_shiny_rate is None else new_shiny_rate
             extra_exclude_keys = self.active_dedup_keys() if req.get("random") and not req.get("targets") else None
@@ -2634,6 +2723,21 @@ class PokepetOverlay:
                 "screen_jumps": self.screen_jumps,
                 "free_flight": self.free_flight,
                 "real_scale": self.real_scale,
+                "shiny_sound": self.shiny_sound,
+                "shiny_notify": self.shiny_notify,
+                "shadows": self.shadows,
+                "pokeball_fx": self.pokeball_fx,
+                "type_particles": self.type_particles,
+                "mega_legendary_aura": self.mega_legendary_aura,
+                "music_dance": self.music_dance,
+                "cursor_reaction": self.cursor_reaction,
+                "cursor_fade": self.cursor_fade,
+                "auto_pause_fullscreen": self.auto_pause_fullscreen,
+                "night_tint": self.night_tint,
+                "day_night_cycle": self.day_night_cycle,
+                "evolution_enabled": self.evolution_enabled,
+                "wild_encounters": self.wild_encounters,
+                "falling_berries": self.falling_berries,
                 "duel_active": self.active_duel is not None,
                 "follow_mode": self.follow_mode,
                 "stealth_mode": self.stealth_mode,
@@ -2842,21 +2946,74 @@ def parse_args(argv: list[str], cfg: PokepetConfig | None = None) -> argparse.Na
     )
     parser.add_argument(
         "--windows",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=c.walk_on_windows,
         help="Autoriser la marche/les sauts sur les fenêtres flottantes visibles (ignore le tiling par défaut)",
     )
     parser.add_argument(
+        "--screen-jumps",
+        action=argparse.BooleanOptionalAction,
+        default=c.screen_jumps,
+        help="Autoriser les sauts/chutes traversant le milieu de l'écran (ex. lâcher le plafond)",
+    )
+    parser.add_argument(
         "--free-flight",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=c.free_flight,
         help="Autoriser le vol libre sinusoïdal pour les Pokémon Vol/lévitants",
     )
     parser.add_argument(
         "--real-scale",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=c.real_scale,
         help="Moduler la taille de chaque Pokémon selon sa taille Pokédex",
+    )
+    parser.add_argument(
+        "--sound",
+        dest="shiny_sound",
+        action=argparse.BooleanOptionalAction,
+        default=c.shiny_sound,
+        help="Activer le son rétro 8-bit à l'apparition d'un shiny",
+    )
+    parser.add_argument(
+        "--shiny-notify",
+        action=argparse.BooleanOptionalAction,
+        default=c.shiny_notify,
+        help="Notification bureau à l'apparition d'un shiny",
+    )
+    parser.add_argument(
+        "--shadows",
+        action=argparse.BooleanOptionalAction,
+        default=c.shadows,
+        help="Afficher les ombres portées natives *-Shadow.png",
+    )
+    parser.add_argument(
+        "--pokeball",
+        dest="pokeball_fx",
+        action=argparse.BooleanOptionalAction,
+        default=c.pokeball_fx,
+        help="Animations d'apparition/rappel en Poké Ball",
+    )
+    parser.add_argument(
+        "--particles",
+        dest="type_particles",
+        action=argparse.BooleanOptionalAction,
+        default=c.type_particles,
+        help="Micro-particules élémentaires d'ambiance",
+    )
+    parser.add_argument(
+        "--aura",
+        dest="mega_legendary_aura",
+        action=argparse.BooleanOptionalAction,
+        default=c.mega_legendary_aura,
+        help="Aura subtile sur les Méga-Évolutions et Légendaires",
+    )
+    parser.add_argument(
+        "--music",
+        dest="music_dance",
+        action=argparse.BooleanOptionalAction,
+        default=c.music_dance,
+        help="Danse sur la musique via playerctl/MPRIS",
     )
     parser.add_argument(
         "--corners",
@@ -2865,16 +3022,59 @@ def parse_args(argv: list[str], cfg: PokepetConfig | None = None) -> argparse.Na
         help="Mode gardiens d'angles (Pokémon sédentaires dans les coins)",
     )
     parser.add_argument(
+        "--cursor-react",
         "--cursor-reaction",
-        action="store_true",
+        dest="cursor_reaction",
+        action=argparse.BooleanOptionalAction,
         default=c.cursor_reaction,
         help="Activer la réaction et l'esquive du curseur (100%% click-through)",
     )
     parser.add_argument(
         "--cursor-fade",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=c.cursor_fade,
         help="Réduire l'opacité à ~25%% quand la souris est à moins de 60 px",
+    )
+    parser.add_argument(
+        "--fullscreen-pause",
+        dest="auto_pause_fullscreen",
+        action=argparse.BooleanOptionalAction,
+        default=c.auto_pause_fullscreen,
+        help="Pause automatique 0%% CPU lorsqu'une fenêtre est plein écran",
+    )
+    parser.add_argument(
+        "--night-tint",
+        action=argparse.BooleanOptionalAction,
+        default=c.night_tint,
+        help="Teinte nocturne douce automatique après 23h",
+    )
+    parser.add_argument(
+        "--day-night",
+        dest="day_night_cycle",
+        action=argparse.BooleanOptionalAction,
+        default=c.day_night_cycle,
+        help="Rythme jour/nuit (bonus de sommeil modéré la nuit)",
+    )
+    parser.add_argument(
+        "--evolutions",
+        dest="evolution_enabled",
+        action=argparse.BooleanOptionalAction,
+        default=c.evolution_enabled,
+        help="Évolutions progressives dans le temps passé à l'écran",
+    )
+    parser.add_argument(
+        "--wild",
+        dest="wild_encounters",
+        action=argparse.BooleanOptionalAction,
+        default=c.wild_encounters,
+        help="Rencontres sauvages capturables",
+    )
+    parser.add_argument(
+        "--berries",
+        dest="falling_berries",
+        action=argparse.BooleanOptionalAction,
+        default=c.falling_berries,
+        help="Baies pixel-art qui tombent périodiquement",
     )
     parser.add_argument("--gen", type=str, default="", help="Filtrer par générations (ex: 1,2,3)")
     parser.add_argument("--type", dest="poke_type", type=str, default="", help="Filtrer par types (ex: feu,eau)")
@@ -3018,11 +3218,25 @@ def main(argv: list[str] | None = None) -> int:
         opacity=args.opacity,
         tint=args.tint,
         walk_on_windows=args.windows,
+        screen_jumps=args.screen_jumps,
         free_flight=args.free_flight,
         real_scale=args.real_scale,
+        shiny_sound=args.shiny_sound,
+        shiny_notify=args.shiny_notify,
+        shadows=args.shadows,
+        pokeball_fx=args.pokeball_fx,
+        type_particles=args.type_particles,
+        mega_legendary_aura=args.mega_legendary_aura,
+        music_dance=args.music_dance,
         corner_guardians=args.corners,
         cursor_reaction=args.cursor_reaction,
         cursor_fade=args.cursor_fade,
+        auto_pause_fullscreen=args.auto_pause_fullscreen,
+        night_tint=args.night_tint,
+        day_night_cycle=args.day_night_cycle,
+        evolution_enabled=args.evolution_enabled,
+        wild_encounters=args.wild_encounters,
+        falling_berries=args.falling_berries,
         filter_gens={int(x) for x in args.gen.split(",") if x.strip().isdigit()} if args.gen else None,
         filter_types={x.strip() for x in args.poke_type.split(",") if x.strip()} if args.poke_type else None,
         megas_only=args.megas,

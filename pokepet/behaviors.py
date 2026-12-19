@@ -60,8 +60,8 @@ def is_night_time(hour: int | None = None) -> bool:
 
 
 def day_night_sleep_weight(hour: int | None = None) -> float:
-    """Multiplier for sleep probability: ~2.3x late at night, 1.0x during daytime (#6)."""
-    return 2.3 if is_night_time(hour) else 1.0
+    """Moderate multiplier for sleep probability at night (~1.4x vs 1.0x daytime) so pets stay lively (#6)."""
+    return 1.4 if is_night_time(hour) else 1.0
 
 
 def is_flying_or_levitating(entry: dict[str, Any]) -> bool:
@@ -441,6 +441,13 @@ def step_free_bodies(
                 fb.flight_phase = (fb.flight_phase + dt_s * 3.2) % math.tau
                 fb.gx += fb.vx * dt_s
                 target_y = fb.flight_base_y + math.sin(fb.flight_phase) * 26.0
+                # Smooth vertical clamping to the active monitor during inter-monitor flight (#4)
+                for mon in track.monitors:
+                    if mon.x <= fb.gx <= mon.x + mon.width:
+                        lo_y = float(mon.y + 80)
+                        hi_y = float(max(mon.y + 96, mon.y + mon.height - 100))
+                        target_y = max(lo_y, min(hi_y, target_y))
+                        break
                 fb.gy += (target_y - fb.gy) * min(1.0, dt_s * 4.5)
                 min_x = min((m.x + 40 for m in track.monitors), default=40)
                 max_x = max((m.x + m.width - 40 for m in track.monitors), default=1880)
