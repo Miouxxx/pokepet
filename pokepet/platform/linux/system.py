@@ -169,8 +169,20 @@ class LinuxSystemBackend(SystemBackend):
         unit = _systemd_user_unit_path()
         try:
             unit.parent.mkdir(parents=True, exist_ok=True)
-            if not unit.is_file():
-                exec_cmd = " ".join(command) if command else f"{Path.home() / '.local' / 'bin' / 'pokepet'} start --foreground"
+            cli_bin = str(Path.home() / ".local" / "bin" / "pokepet")
+            if not Path(cli_bin).is_file():
+                cli_bin = shutil.which("pokepet") or cli_bin
+            if command:
+                if Path(command[0]).name == "pokepet" or command[0].startswith("/"):
+                    exec_cmd = " ".join(command)
+                else:
+                    args = list(command)
+                    if args and args[0] == "start":
+                        args = args[1:]
+                    exec_cmd = " ".join([cli_bin, "start", "--foreground", *args])
+            else:
+                exec_cmd = f"{cli_bin} start --foreground"
+            if command or not unit.is_file():
                 unit.write_text(
                     "[Unit]\n"
                     "Description=Pokepet Wayland Desktop Pets\n"
@@ -183,6 +195,12 @@ class LinuxSystemBackend(SystemBackend):
                     encoding="utf-8",
                 )
             if shutil.which("systemctl"):
+                subprocess.run(
+                    ["systemctl", "--user", "daemon-reload"],
+                    capture_output=True,
+                    timeout=2.0,
+                    check=False,
+                )
                 r = subprocess.run(
                     ["systemctl", "--user", "enable", "pokepet.service"],
                     capture_output=True,

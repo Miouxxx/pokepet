@@ -8,15 +8,17 @@ tags:
 version: "2.0.0"
 ---
 
-# Pokepet — Desktop Pets Pokémon natifs Wayland / Hyprland
+# Pokepet — Desktop Pets Pokémon multi-plateformes (Linux Wayland/Hyprland & Windows 10/11)
 
 > [!tip] Accès rapide
 > Ouvre cette note à tout moment depuis n'importe quel terminal avec `pokepet doc` (ou `pokepet docs`).
 
 ## Table des matières
 - [[#Présentation & Fonctionnalités clés]]
+- [[#Installation Windows 10/11 (`install.ps1`)]]
+- [[#Matrice Linux (Arch/Hyprland) vs Windows 10/11]]
 - [[#Commandes CLI]]
-- [[#Raccourcis Hyprland / Rumda]]
+- [[#Raccourcis Hyprland]]
 - [[#Configuration (`config.toml`)]]
 - [[#Architecture technique]]
 - [[#Avancement de la feuille de route (105 fonctionnalités)]]
@@ -25,13 +27,53 @@ version: "2.0.0"
 
 ## Présentation & Fonctionnalités clés
 
-**Pokepet** est un overlay Wayland natif (`GTK3` + `gtk-layer-shell` + `Cairo`) basé sur les sprites de **PMD SpriteCollab** :
-- **Multi-écrans natif sur le contour extérieur unifié** : une surface `OVERLAY` plein écran (`exclusive_zone = -1`, 100 % click-through) par écran connecté avec hotplug automatique, traversées sans coupure au sol et au plafond, et mode `--floor-only` optionnel.
-- **Rendu pixel-art net & faible CPU** : `cairo.FILTER_NEAREST`, matrices de rotation exactes par multiples de 90° (`0°`, `-90°`, `180°`, `+90°`), redessin ciblé via `queue_draw_area`.
-- **Taux de Shiny (1/10 par défaut)** : `--shiny-rate` (0.0 à 1.0), étoiles pixel-art scintillantes en continu (3–5 étoiles autour du sprite), marqueur `✨` dans `status`.
+**Pokepet** est un overlay cross-platform natif (**Linux Wayland/Hyprland** en `GTK3 + gtk-layer-shell + Cairo` et **Windows 10/11** en `PySide6 + Win32 ctypes`) basé sur les sprites de **PMD SpriteCollab** :
+- **Multi-écrans natif sur le contour extérieur unifié** : une surface transparente plein écran (100 % click-through par-dessus les barres/taskbar) par écran connecté avec hotplug automatique, scaling DPI mixte, traversées sans coupure au sol et au plafond, et mode `--floor-only` optionnel.
+- **Rendu pixel-art net & faible CPU** : zéro lissage (`cairo.FILTER_NEAREST` / `QPainter` sans antialiasing), ombres natives `*-Shadow.png`, cache LRU, redessin événementiel par zones sales (`queue_draw_area` / `update(QRect)`) sans ghosting.
+- **Taux de Shiny (1/10 par défaut)** : `--shiny-rate` (0.0 à 1.0), étoiles pixel-art scintillantes en continu (+ 1/16 Ultra-Shiny carrés), marqueur `✨` dans `status`.
 - **Règle anti-doublon par forme (`dedup_key`)** : interdit les doublons normal/shiny/altcolor/genre d'une même forme, tout en permettant la coexistence de formes distinctes (`Charizard`, `Charizard (Mega X)`, `Charizard (Gigantamax)`).
-- **Filtre qualité & animations procédurales** : le pool aléatoire n'inclut que les formes avec vrai `Walk` multi-frames (≥ 2 frames, 1 487 formes distinctes) ; les formes sans `Walk` natif invoquées manuellement bénéficient d'animations procédurales (sautillement/squash, micro-respiration, élan + secousse).
-- **Rotation automatique (`--shuffle`)**, **configuration TOML** (`~/.config/pokepet/config.toml`), **base SQLite WAL** (`~/.local/share/pokepet/pokepet.db`), **mode `--debug-overlay`** et **benchmark intégré (`pokepet bench`)**.
+- **Filtre qualité & animations procédurales** : le pool aléatoire n'inclut que les formes avec vrai `Walk` multi-frames (≥ 2 frames, 1 487 formes distinctes) ; les formes sans `Walk` natif invoquées manuellement bénéficient d'animations procédurales.
+- **Démarrage automatique cross-platform** (`pokepet autostart enable|disable|status`), **configuration TOML**, **base SQLite WAL**, **mode `--debug-overlay`** et **benchmark intégré (`pokepet bench`)**.
+
+---
+
+## Installation Windows 10/11 (`install.ps1`)
+
+Prérequis : **Python 3.11+** et **Git pour Windows** (aucun droit administrateur requis).
+
+```powershell
+git clone https://github.com/Miouxxx/pokepet.git
+cd pokepet
+.\install.ps1 -Autostart
+```
+
+- Crée `.venv` et installe `pip install -e ".[windows]"` (`PySide6`, `Pillow`, `psutil`) + les scripts `pokepet` et `pokepetw` (sans console).
+- Clone PMD SpriteCollab en sparse-checkout dans `%LOCALAPPDATA%\pokepet\SpriteCollab` et génère `%LOCALAPPDATA%\pokepet\index.json`.
+- Ajoute `.venv\Scripts` au `PATH` utilisateur Windows.
+- Avec `-Autostart` : règle `%APPDATA%\pokepet\config.toml` (`count = 10`, `shuffle_minutes = 2.0`, `shiny_sound = true`) et crée le lanceur silencieux `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\pokepet.vbs` (`pythonw.exe`).
+- Désinstallation propre : `.\uninstall.ps1` (ou `.\uninstall.ps1 -PurgeData`).
+
+---
+
+## Matrice Linux (Arch/Hyprland) vs Windows 10/11
+
+| Fonctionnalité | Linux (Arch / Hyprland) | Windows 10 / 11 |
+| :--- | :--- | :--- |
+| **Moteur & Rendu** | GTK3 + `gtk-layer-shell` + Cairo (`FILTER_NEAREST`) | PySide6 `QWidget` + `QPainter` pixel-art net |
+| **Click-through** | `cairo.Region()` vide, `exclusive_zone = -1` | `WS_EX_LAYERED \| TRANSPARENT \| TOPMOST \| TOOLWINDOW \| NOACTIVATE` |
+| **IPC** | Socket Unix `$XDG_RUNTIME_DIR/pokepet.sock` | TCP loopback authentifié `127.0.0.1` (`ipc.json`) |
+| **Écrans & Hotplug** | `hyprctl monitors` + `Gdk.Display` | `QGuiApplication.screens()` / `EnumDisplayMonitors` + DPI mixte |
+| **Fenêtres (`--windows`)** | `hyprctl clients -j` (flottantes uniquement) | `EnumWindows` + `GetWindowRect` (hors maximisées/plein écran) |
+| **Curseur (`#16/#17/#22/#28`)** | `hyprctl cursorpos -j` | Win32 `GetCursorPos` (100 % click-through) |
+| **Auto-pause plein écran (`#23`)** | `.socket2.sock` `fullscreen` | `SHQueryUserNotificationState` + fenêtre au premier plan |
+| **Mode Stealth (`#24`)** | Détection OBS/PipeWire + masquage | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` |
+| **Son Shiny 8-bit (`#31`)** | `pw-play` / `paplay` / `aplay` | `winsound.PlaySound(..., SND_ASYNC)` |
+| **Notifications (`#76`, OFF défaut)** | `notify-send` | `winotify` ou toast PowerShell non bloquant |
+| **Batterie & CPU (`#47/#48/#55`)** | `/sys/class/power_supply` (24/50 FPS), `/proc/stat` | `GetSystemPowerStatus` (24/60 FPS), `psutil`/`GetSystemTimes` |
+| **Veille / Reprise (`#60`)** | DBus `logind` `PrepareForSleep` | `WM_POWERBROADCAST` + détection saut `dt` |
+| **System Tray & Menu (`#53/#67`)** | `fuzzel`/`rofi`/`wofi`/`walker` + Quickshell/Waybar | `QSystemTrayIcon` + popup recherche FR/EN PySide6 |
+| **Démarrage auto (`autostart`)** | `systemd --user` (`pokepet.service`) | Lanceur silencieux `Startup\pokepet.vbs` (`pythonw.exe`) |
+| **Logique RPG / Physique / Réseau** | 100 % partagée | 100 % partagée |
 
 ---
 
@@ -77,7 +119,8 @@ version: "2.0.0"
 | `pokepet pause` / `resume` | Fige les Pokémon en place (mode sticker) ou reprend | `pokepet pause` |
 | `pokepet fav` / `blacklist` | Gère favoris et blacklist (`add`/`rm`/`list`) | `pokepet fav add Pikachu` |
 | `pokepet history [N]` | Affiche l'historique SQLite des apparitions | `pokepet history 20` |
-| `pokepet menu` | Ouvre le sélecteur graphique (`rofi`/`fuzzel`/`wofi`/`walker`) | `pokepet menu` |
+| `pokepet menu` | Ouvre le sélecteur graphique (Linux `rofi`/`fuzzel`/`wofi`/`walker`, Windows PySide6) | `pokepet menu` |
+| `pokepet autostart <action>` | Active/désactive/vérifie le démarrage auto (Linux `systemd --user` / Windows Startup) | `pokepet autostart enable --count 10 --shuffle 2 --sound` |
 | `pokepet update-sprites` | Met à jour `SpriteCollab` (`git pull`) et réindexe `index.json` | `pokepet update-sprites` |
 | `pokepet list` | Affiche les statistiques de l'index et du pool aléatoire | `pokepet list` |
 | `pokepet bench [secondes]` | Mesure CPU %, RAM RSS, `queue_draw_area`/s et surfaces en cache | `pokepet bench` |
@@ -144,12 +187,13 @@ Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatib
 - `pokepet/rpg.py` — Charme Chroma, son rétro 8-bit (`pw-play`), évolutions, Méga-Évolutions, baies, Œufs, captures sauvages, météo Open-Meteo, notifications `notify-send`.
 - `pokepet/integrations.py` — CPU/GPU sans réveil D3cold, batterie & mode éco, MPRIS/playerctl, Pomodoro, Webhook/MQTT, `logind` `PrepareForSleep`, teinte nocturne, palette wallpaper, accueil quotidien.
 - `pokepet/network.py` — Mini-API HTTP & Web UI mobile (`pokepet web`), traversée multi-PC HMAC (`pokepet link`), Discord Rich Presence IPC pur Python.
-- `pokepet/render.py` — `SpritePack`, ombres natives `*-Shadow.png`, cache LRU pré-scalé, `MonitorOverlayWindow` (`gtk-layer-shell`, redessin événementiel, `--debug-overlay`).
-- `pokepet/hypr.py` — Requêtes `hyprctl` (`monitors`, `clients`, `cursorpos`) et écouteur événementiel `.socket2.sock`.
-- `pokepet/engine.py` — Contrôleur central `PokepetOverlay`, serveur socket Unix `$XDG_RUNTIME_DIR/pokepet.sock`, signaux.
-- `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian et CLI.
-- `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim (`~/.config/nvim/lua/pokepet.lua`), service systemd user, prototype C natif et packaging Arch.
-- `tests/` — Suite de tests permanente (`64` tests exécutés avec `pytest`).
+- `pokepet/platform/linux/` — Backend Wayland/Hyprland GTK3 + `gtk-layer-shell` + Cairo (`engine.py`, `render.py`, `system.py`, `menu.py`, `hypr.py`).
+- `pokepet/platform/windows/` — Backend Windows 10/11 PySide6 + Win32 ctypes (`engine.py`, `render.py`, `system.py`, `menu.py`).
+- `pokepet/ipc.py` — Transport IPC cross-platform (socket Unix Linux / TCP loopback authentifié Windows).
+- `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian, `autostart` et CLI (`pokepet` / `pokepetw`).
+- `install.ps1` & `uninstall.ps1` — Installeur et désinstalleur PowerShell utilisateur Windows 10/11 (sans droits admin).
+- `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim, service systemd user, prototype C natif et packaging Arch.
+- `tests/` — Suite de tests permanente (`pytest`), incluant `tests/test_platform_cross.py` et `tests/test_windows_backend.py`.
 
 ---
 

@@ -289,3 +289,23 @@
   - `shiny_notify = false` par défaut dans le code, `config.toml`, `last_state.json` et les sessions SQLite ; `--shiny-notify` reste disponible en opt-in explicite.
   - Ajout également de `[general].count` (défaut `1`) et affichage `sound=on/off` dans `pokepet status`.
 - **Validation** : `py_compile` OK, `pytest` **64/64 PASSED** (tests de non-régression dans `tests/test_wild_label_dirty_rects.py` et `tests/test_config_storage_ipc_docs.py`), test réel Hyprland (`pokepet start --count 2 --shiny-rate 1.0` + `pokepet wild` 3 s → `shiny_notify=False`, 3 shinies + 1 sauvage → `pokepet stop`, zéro erreur/warning dans `$XDG_RUNTIME_DIR/pokepet.log`), doc Obsidian (`pokepet doc --sync-only`) & `README.md` mis à jour.
+
+
+### Port Windows 10/11 — Étape 1/2 : Abstraction cross-platform, chemins Windows & IPC TCP loopback (Terminée)
+- **Architecture `pokepet/platform/` (`base.py`, `__init__.py`, `linux/`, `windows/`)** : routeur automatique par `sys.platform` avec imports paresseux/protégés (zéro dépendance GTK/Cairo/fcntl/termios requise sur Windows).
+- **Chemins Windows natifs (`pokepet/__init__.py`)** : `%LOCALAPPDATA%\pokepet` (données, SQLite, runtime, logs, `ipc.json`) et `%APPDATA%\pokepet` (`config.toml`), plus auto-détection Obsidian dans `%APPDATA%\obsidian\obsidian.json`.
+- **IPC TCP loopback authentifié (`pokepet/ipc.py`)** : `TcpLoopbackIPCServer` sur `127.0.0.1` port éphémère + jeton secret 64 hex dans `ipc.json`.
+
+### Port Windows 10/11 — Étape 2/2 : Moteur PySide6/Win32 complet, System Tray, Autostart & Installeur PowerShell (Terminée)
+- **Moteur & Rendu Windows (`pokepet/platform/windows/render.py`, `engine.py`)** :
+  - Fenêtre `QWidget` frameless transparente par écran (`Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool`, `WA_TranslucentBackground`) + drapeaux Win32 `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (100 % click-through par-dessus la barre des tâches).
+  - Réutilisation directe de toute la logique partagée (`PerimeterTrack`, `physics.py` dont `compute_pet_global_bbox` / `compute_label_geometry` / `compute_emotion_bubble_geometry` / `compute_hp_bar_geometry`, `behaviors.py`, `interactions.py`, `rpg.py`, `index.py`, `storage.py`, `network.py`, `TcpLoopbackIPCServer`).
+  - Rendu `QPainter` pixel-art net sans lissage (`ScaledPixmapCache` LRU, ombres `*-Shadow.png`, dirty-rects `update(QRect)` sur union N-1/N, étoiles shiny + contour 1 px + Ultra-Shiny carrés 1/16, aura Méga/Légendaire, particules d'attaque/élémentaires/poussière/cœurs, Poké Ball spawn/rappel, virages lissés 150 ms, vol libre, `real_scale`, opacité, teinte nocturne, bulles d'émotions, `labels`, `[SAUVAGE]`, `--debug-overlay`, `duel`, baies et œufs).
+  - Modes temporaires 5 s `pet`/`grab` (retrait/remise sécurisée de `WS_EX_TRANSPARENT`), hotplug écrans (`screenAdded`/`screenRemoved`) et scaling DPI mixte.
+- **Intégrations système Windows & Tray/Menu (`pokepet/platform/windows/system.py`, `menu.py`)** :
+  - Écrans (`QGuiApplication.screens()` / `EnumDisplayMonitors`), fenêtres flottantes (`EnumWindows` + `GetWindowRect` filtrant plein écran/maximisées/shell), curseur (`GetCursorPos`), auto-pause plein écran (`SHQueryUserNotificationState` + fenêtre premier plan), mode Stealth (`SetWindowDisplayAffinity` `WDA_EXCLUDEFROMCAPTURE`), son 8-bit (`winsound`), toast (`winotify` + fallback PowerShell non bloquant), batterie/mode éco 24/60 FPS (`GetSystemPowerStatus`), CPU (`psutil`/`GetSystemTimes`, sans réveil dGPU), musique optionnelle non bloquante, veille/reprise (`WM_POWERBROADCAST` + saut `dt`).
+  - `QSystemTrayIcon` discret (statut, shuffle, Pause, Attaque, Random, Menu rapide, Toggle, Quitter) + popup de recherche rapide FR/EN (`pokepet menu`).
+  - Commande cross-platform `pokepet autostart enable|disable|status` (`systemd --user` sur Linux, lanceur silencieux `pythonw.exe` dans `Startup\pokepet.vbs` sur Windows).
+- **Packaging, Installeur & Documentation (`pyproject.toml`, `install.ps1`, `uninstall.ps1`, `README.md`, `pokepet/docs.py`, `build_index.py`)** :
+  - Entrypoints `pokepet = "pokepet.cli:main"` et `[project.gui-scripts] pokepetw = "pokepet.cli:main_gui"`, extras `windows = ["PySide6>=6.6", "Pillow>=10.0", "psutil>=5.9"]` et `dev = ["pytest>=7.0"]`.
+  - Installeur PowerShell `install.ps1` (et `uninstall.ps1`) idempotent sans droits admin avec option `-Autostart` (10 Pokémon, shuffle 2 min, son ON).

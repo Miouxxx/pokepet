@@ -8,14 +8,17 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import argparse
 from typing import Any
 
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pokepet import get_share_dir  # noqa: E402
 from pokepet.metadata import load_metadata  # noqa: E402
 
-BASE_DIR = Path(__file__).resolve().parent
+_SCRIPT_DIR = Path(__file__).resolve().parent
+BASE_DIR = _SCRIPT_DIR if (_SCRIPT_DIR / "SpriteCollab").is_dir() else get_share_dir()
 REPO_DIR = BASE_DIR / "SpriteCollab"
 TRACKER_PATH = REPO_DIR / "tracker.json"
 SPRITE_ROOT = REPO_DIR / "sprite"
@@ -433,7 +436,25 @@ def build_index() -> dict[str, Any]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    global BASE_DIR, REPO_DIR, TRACKER_PATH, SPRITE_ROOT, CUSTOM_DIR, INDEX_PATH
+    parser = argparse.ArgumentParser(description="Build Pokepet index.json from PMD SpriteCollab")
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="Dossier contenant SpriteCollab/ et où écrire index.json",
+    )
+    args = parser.parse_args(argv)
+    if args.data_dir is not None:
+        BASE_DIR = args.data_dir.expanduser().resolve()
+        REPO_DIR = BASE_DIR / "SpriteCollab"
+        TRACKER_PATH = REPO_DIR / "tracker.json"
+        SPRITE_ROOT = REPO_DIR / "sprite"
+        CUSTOM_DIR = BASE_DIR / "custom"
+        INDEX_PATH = BASE_DIR / "index.json"
+
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
     index = build_index()
     tmp_path = INDEX_PATH.with_suffix(".json.tmp")
     with tmp_path.open("w", encoding="utf-8") as f:

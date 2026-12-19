@@ -38,7 +38,7 @@ from .index import (
 )
 from .ipc import clear_ipc_info, find_layer_shell_lib, is_process_alive, is_running, read_pid, send_ipc
 from .menu import run_menu
-from .platform import get_engine_backend
+from .platform import get_engine_backend, get_system_backend
 from .preview import is_kitty_terminal, render_kitty_preview
 from .rpg import shiny_charm_status
 from .storage import PokepetDB
@@ -249,9 +249,19 @@ def spawn_daemon(
     debug: bool = False,
     quiet: bool = False,
 ) -> int:
+    python_exe = sys.executable
+    if sys.platform == "win32" and not foreground:
+        pyw_candidate = Path(sys.executable).with_name("pythonw.exe")
+        if pyw_candidate.is_file():
+            python_exe = str(pyw_candidate)
+
+    if sys.platform != "win32" and ENGINE_SHIM_PATH.is_file():
+        engine_entry = [python_exe, str(ENGINE_SHIM_PATH)]
+    else:
+        engine_entry = [python_exe, "-m", "pokepet.engine"]
+
     cmd = [
-        sys.executable,
-        str(ENGINE_SHIM_PATH),
+        *engine_entry,
         "--layer",
         layer,
         "--shiny-rate",
@@ -329,6 +339,7 @@ def spawn_daemon(
         popen_kwargs["creationflags"] = (
             getattr(subprocess, "DETACHED_PROCESS", 0)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         )
     else:
         popen_kwargs["start_new_session"] = True
@@ -1454,7 +1465,56 @@ def cmd_update_sprites(_args: argparse.Namespace) -> int:
         print("Échec de git pull sur SpriteCollab.", file=sys.stderr)
         return rc
     print("Réindexation de index.json...")
-    return subprocess.call([sys.executable, str(SHARE_DIR / "build_index.py")])
+    builder = SHARE_DIR / "build_index.py"
+    if not builder.is_file():
+        builder = Path(__file__).resolve().parent.parent / "build_index.py"
+    return subprocess.call([sys.executable, str(builder), "--data-dir", str(SHARE_DIR)])
+
+
+def cmd_autostart(args: argparse.Namespace) -> int:
+    sys_be = get_system_backend()
+    action = str(args.action).lower()
+    if action == "status":
+        st = sys_be.autostart_status()
+        state_lbl = "activé" if st.get("enabled") else "désactivé"
+        print(f"Démarrage automatique : {state_lbl} ({st.get('method', 'os')})")
+        if st.get("path"):
+            print(f"  Fichier : {st['path']}")
+        return 0
+    if action == "disable":
+        ok = sys_be.disable_autostart()
+        if ok:
+            print("Démarrage automatique désactivé.")
+            return 0
+        print("Erreur : impossible de désactiver le démarrage automatique.", file=sys.stderr)
+        return 1
+    # enable
+    cmd_args: list[str] = []
+    if args.count is not None and args.count > 0:
+        cmd_args.extend(["--count", str(args.count)])
+    if args.shuffle is not None and args.shuffle > 0.0:
+        cmd_args.extend(["--shuffle", str(args.shuffle)])
+    if args.shiny_sound is True:
+        cmd_args.append("--sound")
+    elif args.shiny_sound is False:
+        cmd_args.append("--no-sound")
+    if args.scale is not None:
+        cmd_args.extend(["--scale", str(args.scale)])
+    if args.shiny_rate is not None:
+        cmd_args.extend(["--shiny-rate", str(args.shiny_rate)])
+    if args.floor_only:
+        cmd_args.append("--floor-only")
+    if args.pokemon:
+        cmd_args.extend(args.pokemon)
+    ok = sys_be.enable_autostart(command=cmd_args or None)
+    if ok:
+        st = sys_be.autostart_status()
+        print(f"Démarrage automatique activé ({st.get('method', 'os')}) : {st.get('path', '')}")
+        if cmd_args:
+            print(f"  Options : {' '.join(cmd_args)}")
+        return 0
+    print("Erreur : impossible d'activer le démarrage automatique.", file=sys.stderr)
+    return 1
 
 
 def cmd_menu(_args: argparse.Namespace) -> int:
@@ -1880,7 +1940,24 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
     p_upd = sub.add_parser("update-sprites", help="Mettre à jour SpriteCollab (git pull) et réindexer")
     p_upd.set_defaults(func=cmd_update_sprites)
 
-    p_menu = sub.add_parser("menu", help="Ouvrir le sélecteur graphique (rofi/fuzzel/wofi/walker)")
+    p_auto = sub.add_parser("autostart", help="Gérer le démarrage automatique (Linux systemd / Windows Startup)")
+    p_auto.add_argument("action", choices=["enable", "disable", "status"], help="Action (enable/disable/status)")
+    p_auto.add_argument("pokemon", nargs="*", help="Pokémon spécifiques au démarrage (pour enable)")
+    p_auto.add_argument("--count", "-n", type=int, default=None, help="Nombre de Pokémon au démarrage (ex: 10)")
+    p_auto.add_argument("--shuffle", type=parse_non_negative_float, default=None, help="Rotation auto en minutes (ex: 2)")
+    p_auto.add_argument(
+        "--sound",
+        dest="shiny_sound",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Activer/désactiver le son shiny 8-bit au démarrage",
+    )
+    p_auto.add_argument("--scale", "-s", type=float, default=None, help="Facteur d'échelle pixel-art")
+    p_auto.add_argument("--shiny-rate", type=parse_shiny_rate, default=None, help="Taux shiny (0.0 à 1.0)")
+    p_auto.add_argument("--floor-only", action="store_true", default=False, help="Limiter la marche au sol")
+    p_auto.set_defaults(func=cmd_autostart)
+
+    p_menu = sub.add_parser("menu", help="Ouvrir le sélecteur graphique (Linux rofi/fuzzel/wofi/walker, Windows PySide6)")
     p_menu.set_defaults(func=cmd_menu)
 
     p_comp = sub.add_parser("_complete-names", help=argparse.SUPPRESS)
@@ -1906,3 +1983,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(cfg=cfg)
     args = parser.parse_args(argv)
     return args.func(args)
+
+
+def main_gui(argv: list[str] | None = None) -> int:
+    """GUI script entry point (`pokepetw`) launching the overlay directly without a console window."""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw:
+        return get_engine_backend().main([])
+    first = raw[0].lower()
+    if first == "start":
+        return get_engine_backend().main(raw[1:])
+    if first.startswith("-"):
+        return get_engine_backend().main(raw)
+    return main(raw)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
