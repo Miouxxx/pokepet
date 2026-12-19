@@ -1,0 +1,289 @@
+"""TOML configuration management (~/.config/pokepet/config.toml) via stdlib tomllib (#69)."""
+
+from __future__ import annotations
+
+import math
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import CONFIG_FILE
+
+DEFAULT_CONFIG_TOML = """# Pokepet — Configuration utilisateur (~/.config/pokepet/config.toml)
+# Les fonctionnalités gourmandes ou intrusives sont désactivées par défaut.
+
+[general]
+scale = 2.0
+layer = "overlay"          # "overlay" ou "top"
+floor_only = false         # false = contour extérieur complet, true = sol uniquement
+shuffle_minutes = 0.0      # 0 = désactivé, ex: 5 ou 0.5
+shiny_rate = 0.1           # 0.1 = 1 chance sur 10 par défaut
+speed_multiplier = 1.0     # multiplicateur global de vitesse
+opacity = 1.0              # opacité globale (0.1 .. 1.0)
+real_scale = false         # échelle proportionnelle à la taille Pokédex
+debug_overlay = false      # afficher périmètre, zones sales et vecteurs
+
+[visuals]
+shadows = true             # ombres portées *-Shadow.png
+mega_legendary_aura = true # aura subtile sur Méga-Évolutions et Légendaires
+type_particles = false     # micro-particules élémentaires d'ambiance
+tint = ""                  # teinte hex légère optionnelle (ex: "#aabbff")
+night_tint = false         # assombrissement doux automatique après 23h
+wallpaper_palette = false  # biaiser le tirage selon la palette du wallpaper
+lru_cache_size = 256       # nombre max de surfaces Cairo pré-scalées en cache
+
+[behavior]
+walk_on_windows = false    # marcher sur le bord supérieur des fenêtres visibles
+free_flight = false        # vol sinusoïdal pour Pokémon Vol/lévitants
+day_night_cycle = true     # siestes plus fréquentes la nuit
+cursor_reaction = false    # réagir à la proximité du curseur (click-through)
+cursor_fade = false        # réduire l'opacité à ~25% sous le curseur
+auto_pause_fullscreen = true
+stealth_auto = false       # masquer automatiquement lors d'un partage d'écran
+battery_eco = true         # 24 FPS sur batterie, 50/60 FPS sur secteur
+typing_reaction = false    # désactivé par défaut (sans keylogger)
+
+[rpg]
+evolution_enabled = false  # évolution dans le temps passé à l'écran
+rarity_weights = false     # rendre Légendaires/Méga plus rares en aléatoire
+wild_encounters = false    # rencontres sauvages capturables
+shiny_sound = false        # son rétro 8-bit à l'apparition d'un shiny
+shiny_sound_volume = 0.35  # 0.0 .. 1.0
+shiny_notify = false       # notification bureau à l'apparition d'un shiny
+
+[integrations]
+music_dance = false        # danse sur la musique via playerctl/MPRIS
+cpu_reaction = false       # réaction à la charge CPU/GPU
+battery_reaction = false   # réaction batterie/chargeur
+dbus_notifications = false # réaction aux notifications bureau
+weather_enabled = false    # biais météo Open-Meteo (cache 30 min)
+weather_lat = 48.8566
+weather_lon = 2.3522
+
+[network]
+web_enabled = false        # mini-API HTTP + interface mobile
+web_host = "127.0.0.1"
+web_port = 8765
+webhook_enabled = false    # endpoint webhook homelab
+webhook_port = 8766
+mqtt_enabled = false
+mqtt_host = "127.0.0.1"
+mqtt_port = 1883
+mqtt_topic = "pokepet/events"
+link_enabled = false       # traversée multi-PC (pokepet link)
+link_host = "0.0.0.0"
+link_port = 8767
+link_secret = ""
+link_peer = ""
+link_edge = "RIGHT"
+discord_rpc = false        # Discord Rich Presence local
+
+[docs]
+obsidian_vault = ""        # vide = détection auto via ~/.config/obsidian/obsidian.json
+obsidian_folder = "Pokepet"
+
+[workspaces]
+# Presets par workspace Hyprland, ex:
+# 1 = ["pikachu", "eevee"]
+
+[monitor_profiles]
+# Profils automatiques par signature d'écrans (ex: "eDP-1" ou "eDP-1+HDMI-A-2")
+# [monitor_profiles."eDP-1"]
+# scale = 1.5
+# count = 2
+"""
+
+
+@dataclass
+class PokepetConfig:
+    # general
+    scale: float = 2.0
+    layer: str = "overlay"
+    floor_only: bool = False
+    shuffle_minutes: float = 0.0
+    shiny_rate: float = 0.1
+    speed_multiplier: float = 1.0
+    opacity: float = 1.0
+    real_scale: bool = False
+    debug_overlay: bool = False
+    # visuals
+    shadows: bool = True
+    mega_legendary_aura: bool = True
+    type_particles: bool = False
+    tint: str = ""
+    night_tint: bool = False
+    wallpaper_palette: bool = False
+    lru_cache_size: int = 256
+    # behavior
+    walk_on_windows: bool = False
+    free_flight: bool = False
+    day_night_cycle: bool = True
+    cursor_reaction: bool = False
+    cursor_fade: bool = False
+    auto_pause_fullscreen: bool = True
+    stealth_auto: bool = False
+    battery_eco: bool = True
+    typing_reaction: bool = False
+    # rpg
+    evolution_enabled: bool = False
+    rarity_weights: bool = False
+    wild_encounters: bool = False
+    shiny_sound: bool = False
+    shiny_sound_volume: float = 0.35
+    shiny_notify: bool = False
+    # integrations
+    music_dance: bool = False
+    cpu_reaction: bool = False
+    battery_reaction: bool = False
+    dbus_notifications: bool = False
+    weather_enabled: bool = False
+    weather_lat: float = 48.8566
+    weather_lon: float = 2.3522
+    # network
+    web_enabled: bool = False
+    web_host: str = "127.0.0.1"
+    web_port: int = 8765
+    webhook_enabled: bool = False
+    webhook_port: int = 8766
+    mqtt_enabled: bool = False
+    mqtt_host: str = "127.0.0.1"
+    mqtt_port: int = 1883
+    mqtt_topic: str = "pokepet/events"
+    link_enabled: bool = False
+    link_host: str = "0.0.0.0"
+    link_port: int = 8767
+    link_secret: str = ""
+    link_peer: str = ""
+    link_edge: str = "RIGHT"
+    discord_rpc: bool = False
+    # docs
+    obsidian_vault: str = ""
+    obsidian_folder: str = "Pokepet"
+    # dynamic sections
+    workspaces: dict[str, list[str]] = field(default_factory=dict)
+    monitor_profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+
+def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return max(lo, min(hi, num))
+
+
+def ensure_default_config(path: Path = CONFIG_FILE) -> Path:
+    """Create ~/.config/pokepet/config.toml with commented defaults if missing."""
+    try:
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
+    except OSError:
+        pass
+    return path
+
+
+def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> PokepetConfig:
+    """Load TOML configuration into PokepetConfig with safe clamping and defaults."""
+    if create_if_missing:
+        ensure_default_config(path)
+
+    data: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            with path.open("rb") as f:
+                loaded = tomllib.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+
+    gen = data.get("general") if isinstance(data.get("general"), dict) else {}
+    vis = data.get("visuals") if isinstance(data.get("visuals"), dict) else {}
+    beh = data.get("behavior") if isinstance(data.get("behavior"), dict) else {}
+    rpg = data.get("rpg") if isinstance(data.get("rpg"), dict) else {}
+    integ = data.get("integrations") if isinstance(data.get("integrations"), dict) else {}
+    net = data.get("network") if isinstance(data.get("network"), dict) else {}
+    docs = data.get("docs") if isinstance(data.get("docs"), dict) else {}
+    ws_raw = data.get("workspaces") if isinstance(data.get("workspaces"), dict) else {}
+    mp_raw = data.get("monitor_profiles") if isinstance(data.get("monitor_profiles"), dict) else {}
+
+    layer = str(gen.get("layer", "overlay")).lower()
+    if layer not in ("overlay", "top"):
+        layer = "overlay"
+
+    workspaces: dict[str, list[str]] = {}
+    for k, v in ws_raw.items():
+        if isinstance(v, list):
+            workspaces[str(k)] = [str(x) for x in v]
+
+    monitor_profiles: dict[str, dict[str, Any]] = {}
+    for k, v in mp_raw.items():
+        if isinstance(v, dict):
+            monitor_profiles[str(k)] = dict(v)
+
+    return PokepetConfig(
+        scale=_clamp_float(gen.get("scale", 2.0), 0.5, 8.0, 2.0),
+        layer=layer,
+        floor_only=bool(gen.get("floor_only", False)),
+        shuffle_minutes=_clamp_float(gen.get("shuffle_minutes", 0.0), 0.0, 1440.0, 0.0),
+        shiny_rate=_clamp_float(gen.get("shiny_rate", 0.1), 0.0, 1.0, 0.1),
+        speed_multiplier=_clamp_float(gen.get("speed_multiplier", 1.0), 0.1, 5.0, 1.0),
+        opacity=_clamp_float(gen.get("opacity", 1.0), 0.1, 1.0, 1.0),
+        real_scale=bool(gen.get("real_scale", False)),
+        debug_overlay=bool(gen.get("debug_overlay", False)),
+        shadows=bool(vis.get("shadows", True)),
+        mega_legendary_aura=bool(vis.get("mega_legendary_aura", True)),
+        type_particles=bool(vis.get("type_particles", False)),
+        tint=str(vis.get("tint", "")).strip(),
+        night_tint=bool(vis.get("night_tint", False)),
+        wallpaper_palette=bool(vis.get("wallpaper_palette", False)),
+        lru_cache_size=max(32, min(4096, int(vis.get("lru_cache_size", 256) or 256))),
+        walk_on_windows=bool(beh.get("walk_on_windows", False)),
+        free_flight=bool(beh.get("free_flight", False)),
+        day_night_cycle=bool(beh.get("day_night_cycle", True)),
+        cursor_reaction=bool(beh.get("cursor_reaction", False)),
+        cursor_fade=bool(beh.get("cursor_fade", False)),
+        auto_pause_fullscreen=bool(beh.get("auto_pause_fullscreen", True)),
+        stealth_auto=bool(beh.get("stealth_auto", False)),
+        battery_eco=bool(beh.get("battery_eco", True)),
+        typing_reaction=bool(beh.get("typing_reaction", False)),
+        evolution_enabled=bool(rpg.get("evolution_enabled", False)),
+        rarity_weights=bool(rpg.get("rarity_weights", False)),
+        wild_encounters=bool(rpg.get("wild_encounters", False)),
+        shiny_sound=bool(rpg.get("shiny_sound", False)),
+        shiny_sound_volume=_clamp_float(rpg.get("shiny_sound_volume", 0.35), 0.0, 1.0, 0.35),
+        shiny_notify=bool(rpg.get("shiny_notify", False)),
+        music_dance=bool(integ.get("music_dance", False)),
+        cpu_reaction=bool(integ.get("cpu_reaction", False)),
+        battery_reaction=bool(integ.get("battery_reaction", False)),
+        dbus_notifications=bool(integ.get("dbus_notifications", False)),
+        weather_enabled=bool(integ.get("weather_enabled", False)),
+        weather_lat=_clamp_float(integ.get("weather_lat", 48.8566), -90.0, 90.0, 48.8566),
+        weather_lon=_clamp_float(integ.get("weather_lon", 2.3522), -180.0, 180.0, 2.3522),
+        web_enabled=bool(net.get("web_enabled", False)),
+        web_host=str(net.get("web_host", "127.0.0.1")),
+        web_port=int(net.get("web_port", 8765) or 8765),
+        webhook_enabled=bool(net.get("webhook_enabled", False)),
+        webhook_port=int(net.get("webhook_port", 8766) or 8766),
+        mqtt_enabled=bool(net.get("mqtt_enabled", False)),
+        mqtt_host=str(net.get("mqtt_host", "127.0.0.1")),
+        mqtt_port=int(net.get("mqtt_port", 1883) or 1883),
+        mqtt_topic=str(net.get("mqtt_topic", "pokepet/events")),
+        link_enabled=bool(net.get("link_enabled", False)),
+        link_host=str(net.get("link_host", "0.0.0.0")),
+        link_port=int(net.get("link_port", 8767) or 8767),
+        link_secret=str(net.get("link_secret", "")),
+        link_peer=str(net.get("link_peer", "")),
+        link_edge=str(net.get("link_edge", "RIGHT")).upper(),
+        discord_rpc=bool(net.get("discord_rpc", False)),
+        obsidian_vault=str(docs.get("obsidian_vault", "")).strip(),
+        obsidian_folder=str(docs.get("obsidian_folder", "Pokepet")).strip() or "Pokepet",
+        workspaces=workspaces,
+        monitor_profiles=monitor_profiles,
+        raw=data,
+    )
