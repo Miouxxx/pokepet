@@ -49,4 +49,6 @@ Pokepet ships with rich passive visuals, ambience, and RPG features **enabled by
 
 ## Credits & License
 
+Repository: [https://github.com/Miouxxx/pokepet](https://github.com/Miouxxx/pokepet)
+
 Code released under the [MIT License](LICENSE). Pokémon sprites are sourced separately from the community **PMD SpriteCollab** repository and are excluded from this repository.

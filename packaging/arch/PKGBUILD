@@ -1,10 +1,10 @@
-# Maintainer: Pokepet Contributors
+# Maintainer: Miouxxx
 pkgname=pokepet
 pkgver=2.0.0
 pkgrel=1
 pkgdesc="Native Wayland/Hyprland Pokemon desktop pet overlay using GTK3 and gtk-layer-shell"
 arch=('any')
-url="https://github.com/pokepet/pokepet"
+url="https://github.com/Miouxxx/pokepet"
 license=('MIT')
 depends=(
   'python'
