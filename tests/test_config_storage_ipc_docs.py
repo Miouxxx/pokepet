@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pokepet.cli import TOGGLE_SPECS, _extract_toggles_from_args, _extract_toggles_from_dict, build_parser
+from pokepet.cli import TOGGLE_SPECS, _extract_toggles_from_args, _extract_toggles_from_dict, build_parser, load_default_toggle_config
 from pokepet.config import PokepetConfig, load_config
 from pokepet.docs import render_obsidian_markdown, sync_docs
 from pokepet.engine import parse_args as engine_parse_args
@@ -25,6 +25,7 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             cfg_path = Path(tmp) / "config.toml"
             cfg = load_config(cfg_path, create_if_missing=True)
             self.assertTrue(cfg_path.is_file())
+            self.assertEqual(cfg.count, 1)
             self.assertEqual(cfg.scale, 2.0)
             self.assertEqual(cfg.shiny_rate, 0.1)
             # Rich passive visual, ambience, RPG, and system defaults must be ON
@@ -45,14 +46,14 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             self.assertTrue(cfg.evolution_enabled)
             self.assertTrue(cfg.wild_encounters)
             self.assertTrue(cfg.falling_berries)
-            self.assertTrue(cfg.shiny_notify)
             self.assertTrue(cfg.music_dance)
             self.assertTrue(cfg.windows_floating_only)
 
-            # Tiling-incompatible jumps, sound, wallpaper palette & network/privacy features must stay OFF
+            # Tiling-incompatible jumps, sound, shiny notifications, wallpaper palette & network/privacy features must stay OFF
             self.assertFalse(cfg.walk_on_windows)
             self.assertFalse(cfg.screen_jumps)
             self.assertFalse(cfg.shiny_sound)
+            self.assertFalse(cfg.shiny_notify)
             self.assertFalse(cfg.wallpaper_palette)
             self.assertFalse(cfg.weather_enabled)
             self.assertFalse(cfg.web_enabled)
@@ -63,12 +64,14 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             self.assertFalse(cfg.typing_reaction)
 
             cfg_path.write_text(
-                "[general]\nscale = 3.5\nshiny_rate = 0.25\nfloor_only = true\nreal_scale = false\n"
+                "[general]\ncount = 10\nscale = 3.5\nshuffle_minutes = 2.0\nshiny_rate = 0.25\nfloor_only = true\nreal_scale = false\n"
                 "[behavior]\nwindows = true\nwindows_floating_only = false\nscreen_jumps = true\nfree_flight = false\nstealth = \"off\"\n"
-                "[rpg]\nshiny_sound = true\nshiny_notify = false\n",
+                "[rpg]\nshiny_sound = true\nshiny_notify = true\n",
                 encoding="utf-8",
             )
             cfg2 = load_config(cfg_path, create_if_missing=False)
+            self.assertEqual(cfg2.count, 10)
+            self.assertEqual(cfg2.shuffle_minutes, 2.0)
             self.assertEqual(cfg2.scale, 3.5)
             self.assertEqual(cfg2.shiny_rate, 0.25)
             self.assertTrue(cfg2.floor_only)
@@ -80,7 +83,19 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             self.assertEqual(cfg2.stealth_mode, "off")
             self.assertFalse(cfg2.stealth_auto)
             self.assertTrue(cfg2.shiny_sound)
-            self.assertFalse(cfg2.shiny_notify)
+            self.assertTrue(cfg2.shiny_notify)
+
+            from unittest.mock import patch
+
+            missing = Path(tmp) / "nonexistent.json"
+            with patch("pokepet.cli.LEGACY_CONFIG_FILE", missing), patch("pokepet.cli.STATE_FILE", missing):
+                tcfg = load_default_toggle_config(cfg2)
+                tcfg_def = load_default_toggle_config(cfg)
+            self.assertEqual(tcfg["count"], 10)
+            self.assertEqual(tcfg["shuffle"], 2.0)
+            self.assertTrue(tcfg["shiny_sound"])
+            self.assertTrue(tcfg["shiny_notify"])
+            self.assertFalse(tcfg_def["shiny_notify"])
 
     def test_cli_boolean_optional_overrides_and_toggle_state(self) -> None:
         cfg = PokepetConfig()
@@ -90,7 +105,7 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
         args_default = parser.parse_args(["start", "Dracaufeu"])
         self.assertTrue(args_default.free_flight)
         self.assertTrue(args_default.real_scale)
-        self.assertTrue(args_default.shiny_notify)
+        self.assertFalse(args_default.shiny_notify)
         self.assertFalse(args_default.shiny_sound)
         self.assertFalse(args_default.walk_on_windows)
         self.assertFalse(args_default.screen_jumps)
@@ -130,6 +145,65 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
         restored = _extract_toggles_from_dict(saved)
         self.assertEqual(len(restored), len(TOGGLE_SPECS))
         self.assertTrue(all(v is False for v in restored.values()))
+
+    def test_shiny_spawn_does_not_notify_by_default(self) -> None:
+        """Spawning a shiny Pokémon must not call notify_shiny_encounter when shiny_notify is False (default)."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        from pokepet.engine import PokepetOverlay
+
+        shiny_entry = {
+            "id": "0025/0000/0001",
+            "dex": 25,
+            "dex_str": "0025",
+            "name": "Pikachu",
+            "name_fr": "Pikachu",
+            "display_name": "Pikachu (Shiny)",
+            "form": "Shiny",
+            "is_shiny": True,
+            "types": ["electric"],
+            "attack_anims": [],
+        }
+        dummy_pack = SimpleNamespace(
+            entry=shiny_entry,
+            id=shiny_entry["id"],
+            display_name=shiny_entry["display_name"],
+            feet_offset=12.0,
+            pick_first_available=lambda candidates: None,
+            available_attacks=lambda: [],
+            get_anim=lambda name: None,
+        )
+        cfg = PokepetConfig()
+        self.assertFalse(cfg.shiny_notify)
+
+        fake_overlay = SimpleNamespace(
+            config=cfg,
+            scale=2.0,
+            speed_multiplier=1.0,
+            type_particles=False,
+            real_scale=False,
+            day_night_cycle=True,
+            pokeball_fx=False,
+            corner_guardians=False,
+            db=None,
+            track=SimpleNamespace(total_length=0.0),
+            shiny_sound=False,
+            shiny_notify=cfg.shiny_notify,
+            index=SimpleNamespace(sprite_dir=lambda e: Path("/tmp")),
+            _acquire_pack=lambda e: dummy_pack,
+        )
+
+        with patch("pokepet.engine.notify_shiny_encounter") as mock_notify, patch("pokepet.engine.play_shiny_chime"):
+            pet = PokepetOverlay._make_pet(fake_overlay, shiny_entry, s=100.0, spawn_fx=False)
+            self.assertTrue(pet.is_shiny)
+            mock_notify.assert_not_called()
+
+            # Explicit opt-in (--shiny-notify) triggers desktop notification
+            fake_overlay.shiny_notify = True
+            pet2 = PokepetOverlay._make_pet(fake_overlay, shiny_entry, s=100.0, spawn_fx=False)
+            self.assertTrue(pet2.is_shiny)
+            mock_notify.assert_called_once()
 
     def test_sqlite_wal_storage(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

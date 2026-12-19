@@ -402,6 +402,284 @@ class PerimeterTrack:
         return raw if raw <= self.total_length * 0.5 else raw - self.total_length
 
 
+LABEL_PAD_X = 6.0
+LABEL_PAD_Y = 3.0
+LABEL_SCREEN_MARGIN = 4.0
+LABEL_BBOX_MARGIN = 10.0
+
+EMOTION_SYMBOLS: dict[str, tuple[str, tuple[float, float, float]]] = {
+    "exclaim": ("!", (0.92, 0.14, 0.16)),
+    "zzz": ("Zzz", (0.32, 0.48, 0.92)),
+    "heart": ("♥", (0.95, 0.25, 0.52)),
+    "note": ("♪", (0.20, 0.72, 0.56)),
+    "question": ("?", (0.25, 0.45, 0.90)),
+    "anger": ("#", (0.92, 0.18, 0.18)),
+    "sweat": (";", (0.22, 0.65, 0.96)),
+}
+
+_TEXT_MEASURE_CTX: Any = None
+_TEXT_EXTENTS_CACHE: dict[tuple[str, float], tuple[float, float, float, float]] = {}
+
+
+def measure_monospace_bold_text(text: str, font_size: float) -> tuple[float, float, float, float]:
+    """Measure (width, height, x_bearing, y_bearing) via headless Cairo monospace bold (cached)."""
+    global _TEXT_MEASURE_CTX
+    fsize = round(max(1.0, float(font_size)), 2)
+    key = (text, fsize)
+    cached = _TEXT_EXTENTS_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    result: tuple[float, float, float, float]
+    try:
+        if _TEXT_MEASURE_CTX is None:
+            import cairo as _cairo
+
+            surf = _cairo.ImageSurface(_cairo.FORMAT_ARGB32, 1, 1)
+            _TEXT_MEASURE_CTX = _cairo.Context(surf)
+        import cairo as _cairo
+
+        ctx = _TEXT_MEASURE_CTX
+        ctx.select_font_face("monospace", _cairo.FONT_SLANT_NORMAL, _cairo.FONT_WEIGHT_BOLD)
+        ctx.set_font_size(fsize)
+        ext = ctx.text_extents(text)
+        w = max(float(ext.width), float(ext.x_advance))
+        h = float(ext.height) if float(ext.height) > 0.0 else fsize * 0.85
+        result = (w, h, float(ext.x_bearing), float(ext.y_bearing))
+    except Exception:
+        result = (max(1.0, len(text) * fsize * 0.68), fsize * 0.95, 0.0, -fsize * 0.80)
+
+    if len(_TEXT_EXTENTS_CACHE) >= 512:
+        _TEXT_EXTENTS_CACHE.clear()
+    _TEXT_EXTENTS_CACHE[key] = result
+    return result
+
+
+def owner_monitor_bounds(
+    pose_x: float,
+    pose_y: float,
+    monitors: list[MonitorInfo] | None,
+) -> tuple[float, float, float, float] | None:
+    """Return (x0, y0, x1, y1) of the monitor owning (pose_x, pose_y), or nearest monitor."""
+    if not monitors:
+        return None
+    best_m: MonitorInfo | None = None
+    best_dist2 = float("inf")
+    for m in monitors:
+        mx0, my0 = float(m.x), float(m.y)
+        mx1, my1 = float(m.x + m.width), float(m.y + m.height)
+        if mx0 <= pose_x <= mx1 and my0 <= pose_y <= my1:
+            return (mx0, my0, mx1, my1)
+        dx = max(mx0 - pose_x, 0.0, pose_x - mx1)
+        dy = max(my0 - pose_y, 0.0, pose_y - my1)
+        d2 = dx * dx + dy * dy
+        if d2 < best_dist2:
+            best_dist2 = d2
+            best_m = m
+    if best_m is None:
+        return None
+    return (
+        float(best_m.x),
+        float(best_m.y),
+        float(best_m.x + best_m.width),
+        float(best_m.y + best_m.height),
+    )
+
+
+def format_pet_label(pet: Any) -> str:
+    """Build exact upright label string for a pet (nickname/name_fr, shiny icon, [SAUVAGE] badge)."""
+    if getattr(pet, "nickname", ""):
+        name = str(pet.nickname)
+    else:
+        pack = getattr(pet, "pack", None)
+        entry = getattr(pack, "entry", None) or {}
+        display_name = getattr(pack, "display_name", "")
+        name = str(entry.get("name_fr") or display_name)
+        if entry.get("form") and not entry.get("is_shiny"):
+            name = f"{name} ({entry['form']})"
+    if getattr(pet, "is_shiny", False):
+        prefix = "❖ " if getattr(pet, "is_ultra_shiny", False) else "✨ "
+        name = f"{prefix}{name}"
+    if getattr(pet, "is_wild", False):
+        name = f"[SAUVAGE] {name}"
+    return name
+
+
+def _clamp_box_to_bounds(
+    bx: float,
+    by: float,
+    bw: float,
+    bh: float,
+    bounds_rect: tuple[float, float, float, float] | None,
+    margin: float = LABEL_SCREEN_MARGIN,
+) -> tuple[float, float]:
+    if bounds_rect is None:
+        return (bx, by)
+    min_x, min_y, max_x, max_y = bounds_rect
+    avail_w = max_x - min_x
+    avail_h = max_y - min_y
+    if avail_w > bw + margin * 2.0:
+        bx = max(min_x + margin, min(max_x - bw - margin, bx))
+    else:
+        bx = min_x + max(0.0, (avail_w - bw) * 0.5)
+    if avail_h > bh + margin * 2.0:
+        by = max(min_y + margin, min(max_y - bh - margin, by))
+    else:
+        by = min_y + max(0.0, (avail_h - bh) * 0.5)
+    return (bx, by)
+
+
+def compute_label_geometry(
+    pose_x: float,
+    pose_y: float,
+    edge: str,
+    fh: int,
+    feet_offset: float,
+    scale: float,
+    text: str,
+    bounds_rect: tuple[float, float, float, float] | None = None,
+) -> dict[str, float]:
+    """Single source of truth for upright name/wild badge geometry across all 4 edges."""
+    font_size = max(11.0, 5.5 * scale)
+    tw, th, x_bearing, y_bearing = measure_monospace_bold_text(text, font_size)
+    bw = float(math.ceil(tw + LABEL_PAD_X * 2.0))
+    bh = float(math.ceil(th + LABEL_PAD_Y * 2.0))
+    inward = (fh * 0.58 + feet_offset) * scale + 14.0
+
+    if edge == EDGE_TOP:
+        bx = pose_x - bw * 0.5
+        by = pose_y + inward
+    elif edge == EDGE_LEFT:
+        bx = pose_x + inward
+        by = pose_y - bh * 0.5
+    elif edge == EDGE_RIGHT:
+        bx = pose_x - inward - bw
+        by = pose_y - bh * 0.5
+    else:
+        bx = pose_x - bw * 0.5
+        by = pose_y - inward - bh
+
+    bx, by = _clamp_box_to_bounds(bx, by, bw, bh, bounds_rect, margin=LABEL_SCREEN_MARGIN)
+    bx = float(round(bx))
+    by = float(round(by))
+    return {
+        "x": bx,
+        "y": by,
+        "w": bw,
+        "h": bh,
+        "x1": bx + bw,
+        "y1": by + bh,
+        "font_size": font_size,
+        "pad_x": LABEL_PAD_X,
+        "pad_y": LABEL_PAD_Y,
+        "x_bearing": x_bearing,
+        "y_bearing": y_bearing,
+    }
+
+
+def compute_emotion_bubble_geometry(
+    pose_x: float,
+    pose_y: float,
+    edge: str,
+    fh: int,
+    feet_offset: float,
+    scale: float,
+    kind: str,
+    progress: float = 0.5,
+    bounds_rect: tuple[float, float, float, float] | None = None,
+    has_label: bool = False,
+) -> dict[str, Any]:
+    """Single source of truth for upright emotion bubble (!, Zzz, heart, ...) geometry."""
+    sym, color = EMOTION_SYMBOLS.get(kind, ("!", (0.92, 0.14, 0.16)))
+    font_size = max(11.0, 6.2 * scale)
+    tw, th, x_bearing, y_bearing = measure_monospace_bold_text(sym, font_size)
+    bw = float(max(round(14 * max(1.2, scale * 0.75)), math.ceil(tw + 8.0)))
+    bh = float(max(round(12 * max(1.2, scale * 0.75)), math.ceil(th + 6.0)))
+    bob = math.sin(max(0.0, min(1.0, float(progress))) * math.pi) * 6.0 * scale
+    label_offset = (24.0 + max(0.0, 2.0 * scale)) if has_label else 0.0
+    inward = (fh * 0.58 + feet_offset) * scale + 14.0 + bob + label_offset
+
+    if edge == EDGE_TOP:
+        bx = pose_x - bw * 0.5
+        by = pose_y + inward
+    elif edge == EDGE_LEFT:
+        bx = pose_x + inward
+        by = pose_y - bh * 0.5
+    elif edge == EDGE_RIGHT:
+        bx = pose_x - inward - bw
+        by = pose_y - bh * 0.5
+    else:
+        bx = pose_x - bw * 0.5
+        by = pose_y - inward - bh
+
+    bx, by = _clamp_box_to_bounds(bx, by, bw, bh, bounds_rect, margin=LABEL_SCREEN_MARGIN)
+    bx = float(round(bx))
+    by = float(round(by))
+    return {
+        "x": bx,
+        "y": by,
+        "w": bw,
+        "h": bh,
+        "x1": bx + bw,
+        "y1": by + bh,
+        "cx": bx + bw * 0.5,
+        "cy": by + bh * 0.5,
+        "font_size": font_size,
+        "symbol": sym,
+        "color": color,
+        "text_w": tw,
+        "text_h": th,
+        "x_bearing": x_bearing,
+        "y_bearing": y_bearing,
+    }
+
+
+def compute_hp_bar_geometry(
+    pose_x: float,
+    pose_y: float,
+    edge: str,
+    fh: int,
+    feet_offset: float,
+    scale: float,
+    bounds_rect: tuple[float, float, float, float] | None = None,
+) -> dict[str, float]:
+    """Single source of truth for upright Duel HP bar geometry (including 1px dark frame)."""
+    inner_w = float(round(34.0 * max(1.0, scale * 0.75)))
+    inner_h = float(max(5, round(3.5 * scale)))
+    bw = inner_w + 2.0
+    bh = inner_h + 2.0
+    inward = (fh * 0.62 + feet_offset) * scale + 6.0
+
+    if edge == EDGE_TOP:
+        bx = pose_x - bw * 0.5
+        by = pose_y + inward
+    elif edge == EDGE_LEFT:
+        bx = pose_x + inward
+        by = pose_y - bh * 0.5
+    elif edge == EDGE_RIGHT:
+        bx = pose_x - inward - bw
+        by = pose_y - bh * 0.5
+    else:
+        bx = pose_x - bw * 0.5
+        by = pose_y - inward - bh
+
+    bx, by = _clamp_box_to_bounds(bx, by, bw, bh, bounds_rect, margin=LABEL_SCREEN_MARGIN)
+    bx = float(round(bx))
+    by = float(round(by))
+    return {
+        "x": bx,
+        "y": by,
+        "w": bw,
+        "h": bh,
+        "x1": bx + bw,
+        "y1": by + bh,
+        "inner_x": bx + 1.0,
+        "inner_y": by + 1.0,
+        "inner_w": inner_w,
+        "inner_h": inner_h,
+    }
+
+
 def pet_global_bbox(
     pose: PerimeterPose,
     fw: int,
@@ -414,8 +692,18 @@ def pet_global_bbox(
     proc_scale_y: float = 1.0,
     extra_pad_px: float = 0.0,
     sparkles: list[SparkleParticle] | None = None,
+    *,
+    particles: list[Any] | None = None,
+    label_text: str | None = None,
+    emotion_bubble: Any = None,
+    has_hp_bar: bool = False,
+    has_pokeball_fx: bool = False,
+    has_flash: bool = False,
+    turning_corner: bool = False,
+    bounds_rect: tuple[float, float, float, float] | None = None,
+    label_margin_px: float = LABEL_BBOX_MARGIN,
 ) -> tuple[float, float, float, float]:
-    """Compute exact global AABB for a rotated pet sprite (incl. procedural motion & sparkles)."""
+    """Compute exact global AABB for a rotated pet sprite plus all particles, effects, labels & badges."""
     pad = max(4.0, extra_pad_px)
     sx = max(1.0, abs(proc_scale_x))
     sy = max(1.0, abs(proc_scale_y))
@@ -439,13 +727,161 @@ def pet_global_bbox(
             if spy + arm > ly1:
                 ly1 = spy + arm
 
-    xs: list[float] = []
-    ys: list[float] = []
-    for lx, ly in ((lx0, ly0), (lx1, ly0), (lx1, ly1), (lx0, ly1)):
-        gx_off, gy_off = rotate_local_to_global(lx, ly, pose.edge)
-        xs.append(pose.x + gx_off)
-        ys.append(pose.y + gy_off)
-    return (min(xs), min(ys), max(xs), max(ys))
+    if particles:
+        for pt in particles:
+            ps = max(1, int(round(getattr(pt, "size", 2) * scale)))
+            arm = max(8.0, ps * 3.0 + 6.0)
+            px = float(getattr(pt, "lx", 0.0)) * scale
+            py = float(getattr(pt, "ly", 0.0)) * scale
+            if px - arm < lx0:
+                lx0 = px - arm
+            if px + arm > lx1:
+                lx1 = px + arm
+            if py - arm < ly0:
+                ly0 = py - arm
+            if py + arm > ly1:
+                ly1 = py + arm
+
+    if has_pokeball_fx:
+        lx0 = min(lx0, -38.0 * scale - 6.0)
+        lx1 = max(lx1, 38.0 * scale + 6.0)
+        ly0 = min(ly0, -78.0 * scale - 6.0)
+        ly1 = max(ly1, 8.0 * scale)
+
+    if has_flash:
+        lx0 = min(lx0, -52.0 * scale - 6.0)
+        lx1 = max(lx1, 52.0 * scale + 6.0)
+        ly0 = min(ly0, -72.0 * scale - 6.0)
+        ly1 = max(ly1, 36.0 * scale)
+
+    if turning_corner:
+        r = math.hypot(max(abs(lx0), abs(lx1)), max(abs(ly0), abs(ly1)))
+        gx0, gy0, gx1, gy1 = pose.x - r, pose.y - r, pose.x + r, pose.y + r
+    else:
+        xs: list[float] = []
+        ys: list[float] = []
+        for lx, ly in ((lx0, ly0), (lx1, ly0), (lx1, ly1), (lx0, ly1)):
+            gx_off, gy_off = rotate_local_to_global(lx, ly, pose.edge)
+            xs.append(pose.x + gx_off)
+            ys.append(pose.y + gy_off)
+        gx0, gy0, gx1, gy1 = min(xs), min(ys), max(xs), max(ys)
+
+    margin = max(10.0, float(label_margin_px))
+
+    if label_text:
+        lg = compute_label_geometry(
+            pose.x,
+            pose.y,
+            pose.edge,
+            fh,
+            feet_offset,
+            scale,
+            label_text,
+            bounds_rect=bounds_rect,
+        )
+        gx0 = min(gx0, lg["x"] - margin)
+        gy0 = min(gy0, lg["y"] - margin)
+        gx1 = max(gx1, lg["x1"] + margin)
+        gy1 = max(gy1, lg["y1"] + margin)
+
+    if emotion_bubble is not None:
+        dur = max(0.01, float(getattr(emotion_bubble, "duration", 1.0)))
+        age = float(getattr(emotion_bubble, "age", 0.0))
+        prog = max(0.0, min(1.0, age / dur))
+        kind = str(getattr(emotion_bubble, "kind", "exclaim"))
+        for p_sample in (prog, 0.5):
+            eg = compute_emotion_bubble_geometry(
+                pose.x,
+                pose.y,
+                pose.edge,
+                fh,
+                feet_offset,
+                scale,
+                kind,
+                progress=p_sample,
+                bounds_rect=bounds_rect,
+                has_label=bool(label_text),
+            )
+            gx0 = min(gx0, eg["x"] - margin)
+            gy0 = min(gy0, eg["y"] - margin)
+            gx1 = max(gx1, eg["x1"] + margin)
+            gy1 = max(gy1, eg["y1"] + margin)
+
+    if has_hp_bar:
+        hg = compute_hp_bar_geometry(
+            pose.x,
+            pose.y,
+            pose.edge,
+            fh,
+            feet_offset,
+            scale,
+            bounds_rect=bounds_rect,
+        )
+        gx0 = min(gx0, hg["x"] - margin)
+        gy0 = min(gy0, hg["y"] - margin)
+        gx1 = max(gx1, hg["x1"] + margin)
+        gy1 = max(gy1, hg["y1"] + margin)
+
+    return (gx0, gy0, gx1, gy1)
+
+
+def compute_pet_global_bbox(
+    pet: Any,
+    pose: PerimeterPose,
+    fw: int,
+    fh: int,
+    *,
+    show_labels: bool = False,
+    monitors: list[MonitorInfo] | None = None,
+) -> tuple[float, float, float, float]:
+    """Unified global bbox helper shared by engine dirty-rect tracking and Cairo draw culling."""
+    pet_scale = pet.effective_scale()
+    show_label = bool(show_labels or getattr(pet, "is_wild", False))
+    label_text = format_pet_label(pet) if show_label else None
+    all_particles: list[Any] = []
+    for attr in ("attack_particles", "ambient_particles", "dust_particles", "heart_particles"):
+        pts = getattr(pet, attr, None)
+        if pts:
+            all_particles.extend(pts)
+
+    has_extras = (
+        pet.has_active_sparkles()
+        or show_label
+        or getattr(pet, "is_mega_or_legendary", False)
+        or getattr(pet, "emotion_bubble", None) is not None
+        or getattr(pet, "hp_ratio", None) is not None
+        or getattr(pet, "pokeball_fx", None) is not None
+        or bool(all_particles)
+    )
+    extra_pad = (24.0 if has_extras else 8.0) * pet_scale
+    bounds_rect = owner_monitor_bounds(pose.x, pose.y, monitors)
+    has_flash = (
+        float(getattr(pet, "evolution_flash_s", 0.0)) > 0.0
+        or float(getattr(pet, "mega_flash_s", 0.0)) > 0.0
+    )
+    turning = getattr(pet, "free_body", None) is None and bool(pet.is_turning_corner())
+
+    return pet_global_bbox(
+        pose=pose,
+        fw=fw,
+        fh=fh,
+        feet_offset=pet.pack.feet_offset,
+        scale=pet_scale,
+        x_offset_px=pet.x_offset_px,
+        y_offset_px=pet.y_offset_px,
+        proc_scale_x=pet.proc_scale_x,
+        proc_scale_y=pet.proc_scale_y,
+        extra_pad_px=extra_pad,
+        sparkles=pet.sparkles,
+        particles=all_particles or None,
+        label_text=label_text,
+        emotion_bubble=getattr(pet, "emotion_bubble", None),
+        has_hp_bar=getattr(pet, "hp_ratio", None) is not None,
+        has_pokeball_fx=getattr(pet, "pokeball_fx", None) is not None,
+        has_flash=has_flash,
+        turning_corner=turning,
+        bounds_rect=bounds_rect,
+    )
 
 
 def reposition_pets_on_track(

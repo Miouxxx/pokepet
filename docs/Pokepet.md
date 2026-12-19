@@ -123,11 +123,11 @@ Exemple à ajouter dans `~/.config/hypr/hyprland.conf` (ou ton gestionnaire de r
 > Fichier généré automatiquement : `~/.config/pokepet/config.toml` (respecte `$XDG_CONFIG_HOME`)
 > Base SQLite (mode WAL) : `~/.local/share/pokepet/pokepet.db` (respecte `$XDG_DATA_HOME`)
 
-Les effets visuels, d'ambiance, système (auto-pause plein écran, stealth `auto`, mode éco batterie), vol libre (`free_flight`), taille proportionnelle (`real_scale`) et RPG passifs sont **activés par défaut**. Les options réseau, audio (`shiny_sound`), palette wallpaper, météo, clavier et sauts sur fenêtres tiling (`walk_on_windows`, `screen_jumps`) restent **désactivées par défaut**. Sections principales :
-- `[general]` : `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale` (`true`), `debug_overlay`.
+Les effets visuels, d'ambiance, système (auto-pause plein écran, stealth `auto`, mode éco batterie), vol libre (`free_flight`), taille proportionnelle (`real_scale`) et RPG passifs sont **activés par défaut**. Les options réseau, audio (`shiny_sound`), notifications bureau shiny (`shiny_notify`), palette wallpaper, météo, clavier et sauts sur fenêtres tiling (`walk_on_windows`, `screen_jumps`) restent **désactivées par défaut**. Sections principales :
+- `[general]` : `count` (`1`), `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale` (`true`), `debug_overlay`.
 - `[visuals]` : `shadows` (`true`), `mega_legendary_aura` (`true`), `type_particles` (`true`), `pokeball_fx` (`true`), `tint`, `night_tint` (`true`), `wallpaper_palette` (`false`), `lru_cache_size`.
 - `[behavior]` : `walk_on_windows` (`false`), `windows_floating_only` (`true`), `screen_jumps` (`false`), `free_flight` (`true`), `day_night_cycle` (`true`), `cursor_reaction` (`true`), `cursor_fade` (`true`), `auto_pause_fullscreen` (`true`), `stealth_auto` (`true` → mode `"auto"`), `battery_eco` (`true`), `typing_reaction` (`false`).
-- `[rpg]` : `evolution_enabled` (`true`), `rarity_weights` (`false`), `wild_encounters` (`true`), `falling_berries` (`true`), `shiny_sound` (`false`), `shiny_notify` (`true`).
+- `[rpg]` : `evolution_enabled` (`true`), `rarity_weights` (`false`), `wild_encounters` (`true`), `falling_berries` (`true`), `shiny_sound` (`false`), `shiny_notify` (`false`).
 - `[integrations]` : `music_dance` (`true`), `cpu_reaction`, `battery_reaction`, `dbus_notifications`, `weather_enabled` (`false`).
 - `[network]` : `web_enabled`, `webhook_enabled`, `mqtt_enabled`, `link_enabled`, `discord_rpc` (tous `false` par défaut).
 - `[docs]` : `obsidian_vault` (vide = auto-détection via `~/.config/obsidian/obsidian.json`), `obsidian_folder`.
@@ -149,7 +149,7 @@ Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatib
 - `pokepet/engine.py` — Contrôleur central `PokepetOverlay`, serveur socket Unix `$XDG_RUNTIME_DIR/pokepet.sock`, signaux.
 - `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian et CLI.
 - `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim (`~/.config/nvim/lua/pokepet.lua`), service systemd user, prototype C natif et packaging Arch.
-- `tests/` — Suite de tests permanente (`58` tests exécutés avec `pytest`).
+- `tests/` — Suite de tests permanente (`64` tests exécutés avec `pytest`).
 
 ---
 

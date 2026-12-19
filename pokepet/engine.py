@@ -83,7 +83,7 @@ from .physics import (
     EDGE_LABELS_FR,
     PerimeterTrack,
     PokemonPet,
-    pet_global_bbox,
+    compute_pet_global_bbox,
     reposition_pets_on_track,
 )
 from .rpg import (
@@ -657,6 +657,7 @@ class PokepetOverlay:
             self._end_interactive_mode()
             for win in self.windows:
                 try:
+                    win._last_pet_rects.clear()
                     win.hide()
                 except Exception:
                     pass
@@ -1087,6 +1088,11 @@ class PokepetOverlay:
             floor_only=self.floor_only,
         )
 
+        for win in self.windows:
+            try:
+                win._last_pet_rects.clear()
+            except Exception:
+                pass
         self._destroy_windows()
         self.track = new_track
 
@@ -1136,42 +1142,15 @@ class PokepetOverlay:
                 fw, fh = 64, 64
             else:
                 _surf, fw, fh = cur
-            pet_scale = pet.effective_scale()
             pose = pet.world_pose(self.track)
-            has_extras = (
-                pet.has_active_sparkles()
-                or show_labels
-                or pet.is_mega_or_legendary
-                or pet.emotion_bubble is not None
-                or pet.hp_ratio is not None
-                or pet.pokeball_fx is not None
-                or bool(pet.attack_particles)
-                or bool(pet.ambient_particles)
-                or bool(pet.dust_particles)
-                or bool(pet.heart_particles)
-            )
-            extra_pad = (
-                (46.0 if (show_labels or pet.emotion_bubble is not None) else 24.0) * pet_scale
-                if has_extras
-                else 8.0 * pet_scale
-            )
-            bbox = pet_global_bbox(
+            bbox = compute_pet_global_bbox(
+                pet=pet,
                 pose=pose,
                 fw=fw,
                 fh=fh,
-                feet_offset=pet.pack.feet_offset,
-                scale=pet_scale,
-                x_offset_px=pet.x_offset_px,
-                y_offset_px=pet.y_offset_px,
-                proc_scale_x=pet.proc_scale_x,
-                proc_scale_y=pet.proc_scale_y,
-                extra_pad_px=extra_pad,
-                sparkles=pet.sparkles,
+                show_labels=show_labels,
+                monitors=self.track.monitors,
             )
-            if show_labels:
-                gx0, gy0, gx1, gy1 = bbox
-                pad_l = max(80.0, 28.0 * pet_scale)
-                bbox = (gx0 - pad_l, gy0 - pad_l, gx1 + pad_l, gy1 + pad_l)
             is_dirty = True if per_pet_dirty is None else (idx < len(per_pet_dirty) and per_pet_dirty[idx])
             entries.append((pet.z_order, bbox, is_dirty))
         for ridx, rfx in enumerate(self.recall_fxs):
@@ -1290,7 +1269,7 @@ class PokepetOverlay:
             for pet in self.pets:
                 pet.sync_edge(self.track.pose_at(pet.s).edge)
         self._record_encounters(accepted, source=record_source)
-        self._queue_draw_all()
+        self._queue_draw_all(force_full=True)
 
     def add_pets_from_entries(self, entries: list[dict[str, Any]], record_source: str = "add") -> None:
         seen_keys = self.active_dedup_keys()
@@ -1427,6 +1406,7 @@ class PokepetOverlay:
         self._last_tick_time = time.monotonic()
         LOG.info("Overlay %s.", "en pause" if self.paused else "repris")
         self._save_state()
+        self._queue_draw_all(force_full=True)
 
     def _on_shuffle_tick(self) -> bool:
         if self._closing or self.shuffle_minutes <= 0.0:
@@ -2847,6 +2827,11 @@ class PokepetOverlay:
                 except Exception:
                     pass
             self._display_handler_ids.clear()
+        for win in self.windows:
+            try:
+                win._last_pet_rects.clear()
+            except Exception:
+                pass
         self._destroy_windows()
         if self._server_sock is not None:
             try:
@@ -3145,7 +3130,7 @@ def main(argv: list[str] | None = None) -> int:
             seen_keys.add(dkey)
             entries.append(found)
 
-        target_count = args.count if args.count > 0 else (len(entries) if entries else 1)
+        target_count = args.count if args.count > 0 else (len(entries) if entries else max(1, cfg.count))
         if len(entries) < target_count:
             black: set[tuple[int, str]] = set()
             favs: set[tuple[int, str]] | None = None

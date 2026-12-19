@@ -107,11 +107,16 @@ def load_default_toggle_config(cfg: PokepetConfig | None = None) -> dict[str, An
     return {
         "scale": c.scale,
         "layer": c.layer,
-        "count": 1,
+        "count": max(1, c.count),
         "ids": [],
         "shuffle": c.shuffle_minutes,
         "shiny_rate": c.shiny_rate,
         "floor_only": c.floor_only,
+        "speed_multiplier": c.speed_multiplier,
+        "opacity": c.opacity,
+        "tint": c.tint,
+        "shiny_sound": c.shiny_sound,
+        "shiny_notify": c.shiny_notify,
     }
 
 
@@ -390,11 +395,12 @@ def cmd_start(args: argparse.Namespace) -> int:
             same_layer = st and st.get("layer") == args.layer
             same_scale = st and abs(float(st.get("scale", 2.0)) - float(args.scale)) < 1e-6
             if same_layer and same_scale:
+                default_count = max(1, load_config(create_if_missing=False).count)
                 resp = send_ipc(
                     {
                         "cmd": "replace",
                         "targets": args.pokemon,
-                        "count": args.count if args.count > 0 else (0 if args.pokemon else 1),
+                        "count": args.count if args.count > 0 else (0 if args.pokemon else default_count),
                         "random": not bool(args.pokemon),
                         "scale": args.scale,
                         "shuffle": args.shuffle,
@@ -499,7 +505,7 @@ def cmd_toggle(args: argparse.Namespace) -> int:
     tint = str(cfg.get("tint") or "") or None
     toggles = _extract_toggles_from_dict(cfg)
     if not ids and count <= 0:
-        count = 1
+        count = max(1, load_config(create_if_missing=False).count)
     return spawn_daemon(
         targets=ids,
         count=count,
@@ -708,10 +714,11 @@ def cmd_status(_args: argparse.Namespace) -> int:
     )
     ff_txt = f", free-flight={'on' if st.get('free_flight') else 'off'}"
     rs_txt = f", real-scale={'on' if st.get('real_scale') else 'off'}"
+    snd_txt = f", sound={'on' if st.get('shiny_sound') else 'off'}"
     print(
         f"Statut : actif (PID {st['pid']}, scale={st['scale']}{spd_txt}{op_txt}{tint_txt}, "
         f"layer={st['layer']}, mode={mode}, shiny_rate={format_shiny_rate(shiny_rate)}, "
-        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{ff_txt}{rs_txt}{win_txt}{dbg_txt}{pause_txt})"
+        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{ff_txt}{rs_txt}{snd_txt}{win_txt}{dbg_txt}{pause_txt})"
     )
     if monitors:
         segs = " | ".join(

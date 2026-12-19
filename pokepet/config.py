@@ -15,6 +15,7 @@ DEFAULT_CONFIG_TOML = """# Pokepet — Configuration utilisateur (~/.config/poke
 # les fonctions réseau, audio, météo, clavier et sauts sur fenêtres tiling restent désactivées.
 
 [general]
+count = 1                  # nombre de Pokémon aléatoires par défaut (si aucun nom ni --count)
 scale = 2.0
 layer = "overlay"          # "overlay" ou "top"
 floor_only = false         # false = contour extérieur complet, true = sol uniquement
@@ -55,7 +56,7 @@ wild_encounters = true     # rencontres sauvages capturables via `pokepet catch`
 falling_berries = true     # baies pixel-art qui tombent occasionnellement (#42)
 shiny_sound = false        # son rétro 8-bit à l'apparition d'un shiny (#31, off par défaut, --sound)
 shiny_sound_volume = 0.35  # 0.0 .. 1.0
-shiny_notify = true        # notification bureau à l'apparition d'un shiny (#76, silencieux si notify-send absent)
+shiny_notify = false       # notification bureau à l'apparition d'un shiny (#76, off par défaut, --shiny-notify)
 
 [integrations]
 music_dance = true         # danse sur la musique via playerctl/MPRIS (#49)
@@ -103,6 +104,7 @@ obsidian_folder = "Pokepet"
 @dataclass
 class PokepetConfig:
     # general
+    count: int = 1
     scale: float = 2.0
     layer: str = "overlay"
     floor_only: bool = False
@@ -141,7 +143,7 @@ class PokepetConfig:
     falling_berries: bool = True
     shiny_sound: bool = False
     shiny_sound_volume: float = 0.35
-    shiny_notify: bool = True
+    shiny_notify: bool = False
     # integrations
     music_dance: bool = True
     cpu_reaction: bool = False
@@ -182,6 +184,14 @@ def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
     except (TypeError, ValueError):
         return default
     if not math.isfinite(num):
+        return default
+    return max(lo, min(hi, num))
+
+
+def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
         return default
     return max(lo, min(hi, num))
 
@@ -252,6 +262,7 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
         stealth_mode = "auto"
 
     return PokepetConfig(
+        count=_clamp_int(gen.get("count", 1), 1, 50, 1),
         scale=_clamp_float(gen.get("scale", 2.0), 0.5, 8.0, 2.0),
         layer=layer,
         floor_only=bool(gen.get("floor_only", False)),
@@ -287,7 +298,7 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
         falling_berries=bool(rpg.get("falling_berries", True)),
         shiny_sound=bool(rpg.get("shiny_sound", False)),
         shiny_sound_volume=_clamp_float(rpg.get("shiny_sound_volume", 0.35), 0.0, 1.0, 0.35),
-        shiny_notify=bool(rpg.get("shiny_notify", True)),
+        shiny_notify=bool(rpg.get("shiny_notify", False)),
         music_dance=bool(integ.get("music_dance", True)),
         cpu_reaction=bool(integ.get("cpu_reaction", False)),
         battery_reaction=bool(integ.get("battery_reaction", False)),

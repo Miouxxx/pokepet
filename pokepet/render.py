@@ -35,8 +35,14 @@ from .physics import (  # noqa: E402
     EDGE_RIGHT,
     EDGE_TOP,
     MonitorInfo,
+    PerimeterPose,
     PokemonPet,
-    pet_global_bbox,
+    compute_emotion_bubble_geometry,
+    compute_hp_bar_geometry,
+    compute_label_geometry,
+    compute_pet_global_bbox,
+    format_pet_label,
+    owner_monitor_bounds,
     rotate_local_to_global,
 )
 
@@ -646,7 +652,7 @@ class MonitorOverlayWindow(Gtk.Window):
         pet_entries: list[tuple[int, tuple[float, float, float, float], bool]],
         force_full: bool = False,
     ) -> None:
-        """Event-driven per-monitor dirty redraw (#92): only redraws when a visible pet actually changed."""
+        """Event-driven per-monitor dirty redraw (#92): invalidates union of frame N-1 and frame N bboxes."""
         new_map: dict[int, tuple[int, int, int, int]] = {}
         changed_rects: list[tuple[int, int, int, int]] = []
 
@@ -657,14 +663,22 @@ class MonitorOverlayWindow(Gtk.Window):
                 prev = self._last_pet_rects.get(pet_key)
                 if is_dirty or prev != rect:
                     if prev is not None:
-                        changed_rects.append(prev)
-                    changed_rects.append(rect)
-            else:
-                prev = self._last_pet_rects.get(pet_key)
-                if prev is not None:
-                    changed_rects.append(prev)
+                        px, py, pw, ph = prev
+                        rx, ry, rw, rh = rect
+                        # Merge overlapping/adjacent previous & current rects into a single union rect
+                        if not (px + pw < rx or rx + rw < px or py + ph < ry or ry + rh < py):
+                            ux0 = min(px, rx)
+                            uy0 = min(py, ry)
+                            ux1 = max(px + pw, rx + rw)
+                            uy1 = max(py + ph, ry + rh)
+                            changed_rects.append((ux0, uy0, ux1 - ux0, uy1 - uy0))
+                        else:
+                            changed_rects.append(prev)
+                            changed_rects.append(rect)
+                    else:
+                        changed_rects.append(rect)
 
-        # Erase any pets that were removed or shuffled away from this monitor
+        # Erase any pets that disappeared, were caught, shuffled away, or moved to another monitor
         for old_key, old_rect in self._last_pet_rects.items():
             if old_key not in new_map:
                 changed_rects.append(old_rect)
@@ -814,43 +828,53 @@ class MonitorOverlayWindow(Gtk.Window):
             cr.fill()
         cr.restore()
 
-    def _draw_label(self, cr: cairo.Context, pet: PokemonPet, local_ax: float, local_ay: float, edge: str, fh: int, scale: float) -> None:
-        """Temporary upright pixel-art name pill above the Pokémon (#88/#45)."""
-        if getattr(pet, "nickname", ""):
-            name = str(pet.nickname)
-        else:
-            name = str(pet.pack.entry.get("name_fr") or pet.pack.display_name)
-            if pet.pack.entry.get("form") and not pet.pack.entry.get("is_shiny"):
-                name = f"{name} ({pet.pack.entry['form']})"
-        if pet.is_shiny:
-            prefix = "❖ " if getattr(pet, "is_ultra_shiny", False) else "✨ "
-            name = f"{prefix}{name}"
-        if getattr(pet, "is_wild", False):
-            name = f"[SAUVAGE] {name}"
-        in_dx, in_dy = rotate_local_to_global(0.0, -(fh * 0.65 + pet.pack.feet_offset) * scale - 16.0, edge)
-        tx = local_ax + in_dx
-        ty = local_ay + in_dy
+    def _draw_label(
+        self,
+        cr: cairo.Context,
+        pet: PokemonPet,
+        pose: PerimeterPose,
+        fh: int,
+        scale: float,
+        bounds_rect: tuple[float, float, float, float] | None = None,
+    ) -> None:
+        """Temporary/wild upright pixel-art name pill using exact shared geometry (#88/#45/#37)."""
+        name = format_pet_label(pet)
+        geom = compute_label_geometry(
+            pose.x,
+            pose.y,
+            pose.edge,
+            fh,
+            pet.pack.feet_offset,
+            scale,
+            name,
+            bounds_rect=bounds_rect,
+        )
+        lx = (geom["x"] - self.monitor.x) * self.coord_scale_x
+        ly = (geom["y"] - self.monitor.y) * self.coord_scale_y
+        bw = geom["w"]
+        bh = geom["h"]
+        scaled_bw = bw * self.coord_scale_x
+        scaled_bh = bh * self.coord_scale_y
+        if lx + scaled_bw <= 0.0 or lx >= self.surface_width or ly + scaled_bh <= 0.0 or ly >= self.surface_height:
+            return
 
         cr.save()
+        cr.translate(round(lx), round(ly))
+        if abs(self.coord_scale_x - 1.0) > 1e-4 or abs(self.coord_scale_y - 1.0) > 1e-4:
+            cr.scale(self.coord_scale_x, self.coord_scale_y)
         cr.select_font_face("monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(max(11.0, 5.5 * scale))
-        ext = cr.text_extents(name)
-        pad_x, pad_y = 6.0, 3.0
-        bw = ext.width + pad_x * 2
-        bh = ext.height + pad_y * 2
-        bx = max(4.0, min(self.surface_width - bw - 4.0, tx - bw * 0.5))
-        by = max(4.0, min(self.surface_height - bh - 4.0, ty - bh * 0.5))
+        cr.set_font_size(geom["font_size"])
 
         cr.set_source_rgba(0.08, 0.08, 0.14, 0.82)
-        cr.rectangle(round(bx), round(by), round(bw), round(bh))
+        cr.rectangle(0.0, 0.0, bw, bh)
         cr.fill()
         cr.set_line_width(1.0)
         cr.set_source_rgba(1.0, 0.88, 0.35, 0.9) if pet.is_shiny else cr.set_source_rgba(0.85, 0.88, 0.95, 0.7)
-        cr.rectangle(round(bx) + 0.5, round(by) + 0.5, round(bw) - 1, round(bh) - 1)
+        cr.rectangle(0.5, 0.5, bw - 1.0, bh - 1.0)
         cr.stroke()
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
-        cr.move_to(round(bx + pad_x - ext.x_bearing), round(by + pad_y - ext.y_bearing))
+        cr.move_to(round(geom["pad_x"] - geom["x_bearing"]), round(geom["pad_y"] - geom["y_bearing"]))
         cr.show_text(name)
         cr.restore()
 
@@ -963,13 +987,13 @@ class MonitorOverlayWindow(Gtk.Window):
         self,
         cr: cairo.Context,
         pet: PokemonPet,
-        local_ax: float,
-        local_ay: float,
-        edge: str,
+        pose: PerimeterPose,
         fh: int,
         scale: float,
+        bounds_rect: tuple[float, float, float, float] | None = None,
+        has_label: bool = False,
     ) -> None:
-        """Draw upright pixel-art emotion bubble above pet (#6/#7/#8)."""
+        """Draw upright pixel-art emotion bubble using exact shared geometry (#6/#7/#8)."""
         bub = pet.emotion_bubble
         if bub is None:
             return
@@ -977,74 +1001,96 @@ class MonitorOverlayWindow(Gtk.Window):
         alpha = min(1.0, (1.0 - prog) * 2.5, prog * 5.0)
         if alpha <= 0.02:
             return
-        bob = -math.sin(prog * math.pi) * 6.0 * scale
-        in_dx, in_dy = rotate_local_to_global(0.0, -(fh * 0.58 + pet.pack.feet_offset) * scale - 18.0 + bob, edge)
-        cx = round(local_ax + in_dx)
-        cy = round(local_ay + in_dy)
+        geom = compute_emotion_bubble_geometry(
+            pose.x,
+            pose.y,
+            pose.edge,
+            fh,
+            pet.pack.feet_offset,
+            scale,
+            bub.kind,
+            progress=prog,
+            bounds_rect=bounds_rect,
+            has_label=has_label,
+        )
+        lx = (geom["x"] - self.monitor.x) * self.coord_scale_x
+        ly = (geom["y"] - self.monitor.y) * self.coord_scale_y
+        bw = geom["w"]
+        bh = geom["h"]
+        if (
+            lx + bw * self.coord_scale_x <= 0.0
+            or lx >= self.surface_width
+            or ly + bh * self.coord_scale_y <= 0.0
+            or ly >= self.surface_height
+        ):
+            return
 
         cr.save()
+        cr.translate(round(lx), round(ly))
+        if abs(self.coord_scale_x - 1.0) > 1e-4 or abs(self.coord_scale_y - 1.0) > 1e-4:
+            cr.scale(self.coord_scale_x, self.coord_scale_y)
         cr.set_antialias(cairo.ANTIALIAS_NONE)
-        kind = bub.kind
-        bw, bh = round(14 * max(1.2, scale * 0.75)), round(12 * max(1.2, scale * 0.75))
-        bx, by = cx - bw // 2, cy - bh // 2
 
-        # Bubble frame
         cr.set_source_rgba(0.98, 0.98, 1.0, alpha * 0.92)
-        cr.rectangle(bx, by, bw, bh)
+        cr.rectangle(0.0, 0.0, bw, bh)
         cr.fill()
         cr.set_line_width(1.5)
         cr.set_source_rgba(0.12, 0.12, 0.18, alpha * 0.92)
-        cr.rectangle(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+        cr.rectangle(0.5, 0.5, bw - 1.0, bh - 1.0)
         cr.stroke()
 
         cr.select_font_face("monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(max(11.0, 6.2 * scale))
-        symbol_map = {
-            "exclaim": ("!", (0.92, 0.14, 0.16)),
-            "zzz": ("Zzz", (0.32, 0.48, 0.92)),
-            "heart": ("♥", (0.95, 0.25, 0.52)),
-            "note": ("♪", (0.20, 0.72, 0.56)),
-            "question": ("?", (0.25, 0.45, 0.90)),
-            "anger": ("💢", (0.92, 0.18, 0.18)),
-            "sweat": ("💧", (0.22, 0.65, 0.96)),
-        }
-        sym, (sr, sg, sb) = symbol_map.get(kind, ("!", (0.92, 0.14, 0.16)))
-        if kind == "anger":
-            sym = "#"
-        elif kind == "sweat":
-            sym = ";"
-        ext = cr.text_extents(sym)
+        cr.set_font_size(geom["font_size"])
+        sr, sg, sb = geom["color"]
         cr.set_source_rgba(sr, sg, sb, alpha)
-        cr.move_to(cx - ext.width * 0.5 - ext.x_bearing, cy + ext.height * 0.5 - (ext.height + ext.y_bearing))
-        cr.show_text(sym)
+        cr.move_to(
+            bw * 0.5 - geom["text_w"] * 0.5 - geom["x_bearing"],
+            bh * 0.5 + geom["text_h"] * 0.5 - (geom["text_h"] + geom["y_bearing"]),
+        )
+        cr.show_text(geom["symbol"])
         cr.restore()
 
     def _draw_hp_bar(
         self,
         cr: cairo.Context,
         pet: PokemonPet,
-        local_ax: float,
-        local_ay: float,
-        edge: str,
+        pose: PerimeterPose,
         fh: int,
         scale: float,
+        bounds_rect: tuple[float, float, float, float] | None = None,
     ) -> None:
-        """Draw temporary pixel-art HP bar during Duel mode (#14)."""
+        """Draw temporary pixel-art HP bar during Duel mode using exact shared geometry (#14)."""
         if pet.hp_ratio is None:
             return
         ratio = max(0.0, min(1.0, float(pet.hp_ratio)))
-        in_dx, in_dy = rotate_local_to_global(0.0, -(fh * 0.62 + pet.pack.feet_offset) * scale - 8.0, edge)
-        cx = round(local_ax + in_dx)
-        cy = round(local_ay + in_dy)
-        w = round(34.0 * max(1.0, scale * 0.75))
-        h = max(5, round(3.5 * scale))
-        bx = cx - w // 2
-        by = cy - h // 2
+        geom = compute_hp_bar_geometry(
+            pose.x,
+            pose.y,
+            pose.edge,
+            fh,
+            pet.pack.feet_offset,
+            scale,
+            bounds_rect=bounds_rect,
+        )
+        lx = (geom["x"] - self.monitor.x) * self.coord_scale_x
+        ly = (geom["y"] - self.monitor.y) * self.coord_scale_y
+        bw = geom["w"]
+        bh = geom["h"]
+        if (
+            lx + bw * self.coord_scale_x <= 0.0
+            or lx >= self.surface_width
+            or ly + bh * self.coord_scale_y <= 0.0
+            or ly >= self.surface_height
+        ):
+            return
 
         cr.save()
+        cr.translate(round(lx), round(ly))
+        if abs(self.coord_scale_x - 1.0) > 1e-4 or abs(self.coord_scale_y - 1.0) > 1e-4:
+            cr.scale(self.coord_scale_x, self.coord_scale_y)
         cr.set_antialias(cairo.ANTIALIAS_NONE)
         cr.set_source_rgba(0.10, 0.10, 0.14, 0.90)
-        cr.rectangle(bx - 1, by - 1, w + 2, h + 2)
+        cr.rectangle(0.0, 0.0, bw, bh)
         cr.fill()
         if ratio > 0.5:
             cr.set_source_rgba(0.22, 0.88, 0.36, 0.96)
@@ -1052,9 +1098,9 @@ class MonitorOverlayWindow(Gtk.Window):
             cr.set_source_rgba(0.98, 0.78, 0.18, 0.96)
         else:
             cr.set_source_rgba(0.95, 0.22, 0.20, 0.96)
-        fill_w = max(0, int(round(w * ratio)))
+        fill_w = max(0, int(round(geom["inner_w"] * ratio)))
         if fill_w > 0:
-            cr.rectangle(bx, by, fill_w, h)
+            cr.rectangle(1.0, 1.0, fill_w, geom["inner_h"])
             cr.fill()
         cr.restore()
 
@@ -1108,8 +1154,7 @@ class MonitorOverlayWindow(Gtk.Window):
 
     def _on_draw(self, _widget: Gtk.Widget, cr: cairo.Context) -> bool:
         cr.save()
-        cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.0)
+        cr.set_operator(cairo.OPERATOR_CLEAR)
         cr.paint()
         cr.restore()
 
@@ -1142,27 +1187,14 @@ class MonitorOverlayWindow(Gtk.Window):
             surface, fw, fh = cur
             pet_scale = pet.effective_scale()
             pose = pet.world_pose(self.engine.track)
-            has_extras = (
-                pet.has_active_sparkles()
-                or show_labels
-                or pet.emotion_bubble is not None
-                or pet.hp_ratio is not None
-                or pet.pokeball_fx is not None
-                or bool(pet.attack_particles)
-            )
-            extra_pad = (44.0 if (show_labels or pet.emotion_bubble is not None) else 22.0) * pet_scale if has_extras else 8.0 * pet_scale
-            gx0, gy0, gx1, gy1 = pet_global_bbox(
+            monitors = getattr(self.engine.track, "monitors", None)
+            gx0, gy0, gx1, gy1 = compute_pet_global_bbox(
+                pet=pet,
                 pose=pose,
                 fw=fw,
                 fh=fh,
-                feet_offset=pet.pack.feet_offset,
-                scale=pet_scale,
-                x_offset_px=pet.x_offset_px,
-                y_offset_px=pet.y_offset_px,
-                proc_scale_x=pet.proc_scale_x,
-                proc_scale_y=pet.proc_scale_y,
-                extra_pad_px=extra_pad,
-                sparkles=pet.sparkles,
+                show_labels=show_labels,
+                monitors=monitors,
             )
             local_rect = self._global_to_local_rect(gx0, gy0, gx1, gy1)
             if local_rect is None:
@@ -1279,12 +1311,22 @@ class MonitorOverlayWindow(Gtk.Window):
 
             cr.restore()
 
+            owner_bounds = owner_monitor_bounds(pose.x, pose.y, monitors)
+            draw_label = bool(show_labels or getattr(pet, "is_wild", False))
             if pet.hp_ratio is not None:
-                self._draw_hp_bar(cr, pet, float(local_ax), float(local_ay), pose.edge, fh, pet_scale)
+                self._draw_hp_bar(cr, pet, pose, fh, pet_scale, bounds_rect=owner_bounds)
             if pet.emotion_bubble is not None:
-                self._draw_emotion_bubble(cr, pet, float(local_ax), float(local_ay), pose.edge, fh, pet_scale)
-            if show_labels or getattr(pet, "is_wild", False):
-                self._draw_label(cr, pet, float(local_ax), float(local_ay), pose.edge, fh, pet_scale)
+                self._draw_emotion_bubble(
+                    cr,
+                    pet,
+                    pose,
+                    fh,
+                    pet_scale,
+                    bounds_rect=owner_bounds,
+                    has_label=draw_label,
+                )
+            if draw_label:
+                self._draw_label(cr, pet, pose, fh, pet_scale, bounds_rect=owner_bounds)
 
         # Standalone recall beams (#11)
         for rfx in getattr(self.engine, "recall_fxs", []):
