@@ -1,0 +1,11 @@
+// Extrait Waybar optionnel (#53)
+{
+  "custom/pokepet": {
+    "exec": "pokepet bar-status",
+    "return-type": "json",
+    "interval": 2,
+    "on-click": "pokepet toggle",
+    "on-click-right": "pokepet random",
+    "on-click-middle": "pokepet attack"
+  }
+}
