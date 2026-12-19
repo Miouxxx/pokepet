@@ -615,7 +615,8 @@ class WindowsPokepetOverlay:
                 try:
                     win.show()
                     win.apply_click_through()
-                    win.apply_stealth_affinity(self._stealth_excluded)
+                    if self._stealth_excluded:
+                        win.apply_stealth_affinity(True)
                 except Exception:
                     pass
             self._queue_draw_all(force_full=True)
@@ -2685,6 +2686,15 @@ class WindowsPokepetOverlay:
 
         self._last_tick_time = time.monotonic()
         self._tick_timer = QTimer()
+        try:
+            from PySide6.QtCore import Qt as _Qt  # type: ignore[import-not-found]
+
+            tt = getattr(_Qt, "TimerType", _Qt)
+            precise = getattr(tt, "PreciseTimer", None)
+            if precise is not None:
+                self._tick_timer.setTimerType(precise)
+        except Exception:
+            pass
         self._tick_timer.timeout.connect(self._on_tick)
         self._tick_timer.start(self._tick_ms)
         self._schedule_shuffle_timer()

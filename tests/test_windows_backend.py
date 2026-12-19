@@ -39,6 +39,7 @@ from pokepet.platform.windows.system import (
     OVERLAY_EX_CLICKTHROUGH_FLAGS,
     QUNS_ACCEPTS_NOTIFICATIONS,
     QUNS_BUSY,
+    QUNS_PRESENTATION_MODE,
     QUNS_RUNNING_D3D_FULL_SCREEN,
     WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE,
@@ -205,6 +206,12 @@ class TestWindowsBackend(unittest.TestCase):
         restored_style = set_window_click_through(hwnd, True, user32=u32)
         self.assertTrue(restored_style & WS_EX_TRANSPARENT)
 
+        # Redundant call with identical flags must not trigger another SetWindowPos
+        pos_calls_before = len(u32.pos_calls)
+        again_style = apply_overlay_window_flags(hwnd, click_through=True, user32=u32)
+        self.assertEqual(again_style, restored_style)
+        self.assertEqual(len(u32.pos_calls), pos_calls_before)
+
         # Stealth SetWindowDisplayAffinity WDA_EXCLUDEFROMCAPTURE
         self.assertTrue(set_window_stealth_affinity(hwnd, True, user32=u32))
         self.assertTrue(set_window_stealth_affinity(hwnd, False, user32=u32))
@@ -305,6 +312,9 @@ class TestWindowsBackend(unittest.TestCase):
         self.assertEqual(calls, 25)
         # 1.0x pass-through does not allocate
         self.assertIs(cache.get_scaled(objs[0], 1.0), objs[0])
+        # Fractional DPI (125% / 150%) scales in a single pass with scale * dpr
+        scaled_dpi = cache.get_scaled(objs[0], 2.0, dpr=1.25)
+        self.assertEqual(scaled_dpi, (id(objs[0]), 2.5))
         self.assertEqual(cache.purge(), 16)
         self.assertEqual(len(cache), 0)
 
@@ -317,10 +327,24 @@ class TestWindowsBackend(unittest.TestCase):
         self.assertEqual(offset, (2.0, 4.0))
 
     def test_system_helpers_fullscreen_battery_cpu_toast_and_menu_filter(self) -> None:
-        self.assertTrue(evaluate_fullscreen_state(QUNS_BUSY))
+        # QUNS_BUSY alone must NOT return True because Windows triggers it for Pokepet's own overlay
+        self.assertFalse(evaluate_fullscreen_state(QUNS_BUSY))
+        self.assertFalse(evaluate_fullscreen_state(QUNS_BUSY, (148, 156, 1277, 791), (0, 0, 1920, 1080), "CASCADIA_HOSTING_WINDOW_CLASS"))
+        self.assertTrue(evaluate_fullscreen_state(QUNS_BUSY, (0, 0, 1920, 1080), (0, 0, 1920, 1080), "BorderlessGame"))
         self.assertTrue(evaluate_fullscreen_state(QUNS_RUNNING_D3D_FULL_SCREEN))
+        self.assertTrue(evaluate_fullscreen_state(QUNS_PRESENTATION_MODE))
         self.assertFalse(evaluate_fullscreen_state(QUNS_ACCEPTS_NOTIFICATIONS, (100, 100, 700, 500), (0, 0, 1920, 1080), "Notepad"))
         self.assertTrue(evaluate_fullscreen_state(QUNS_ACCEPTS_NOTIFICATIONS, (0, 0, 1920, 1080), (0, 0, 1920, 1080), "BorderlessGame"))
+        # Maximized framed window on a monitor without taskbar must NOT be mistaken for fullscreen
+        self.assertFalse(
+            evaluate_fullscreen_state(
+                QUNS_ACCEPTS_NOTIFICATIONS,
+                (-1927, -7, -377, 967),
+                (-1920, 0, -384, 960),
+                "MozillaWindowClass",
+                fg_is_maximized_framed=True,
+            )
+        )
         self.assertFalse(evaluate_fullscreen_state(QUNS_ACCEPTS_NOTIFICATIONS, (0, 0, 1920, 1080), (0, 0, 1920, 1080), "Progman"))
 
         bat_discharging = parse_system_power_status(ac_line_status=0, battery_flag=1, battery_life_percent=42)
@@ -480,6 +504,8 @@ class TestWindowsBackend(unittest.TestCase):
 
         self.assertEqual(proj["scripts"]["pokepet"], "pokepet.cli:main")
         self.assertEqual(proj["gui-scripts"]["pokepetw"], "pokepet.cli:main_gui")
+        self.assertEqual(proj["license"], "MIT")
+        self.assertEqual(proj["license-files"], ["LICENSE"])
 
         win_extras = proj["optional-dependencies"]["windows"]
         self.assertTrue(any(dep.startswith("PySide6") for dep in win_extras))
@@ -519,9 +545,12 @@ class TestWindowsBackend(unittest.TestCase):
         self.assertIn("SetEnvironmentVariable(\"Path\"", inst_txt)
         self.assertIn("autostart", inst_txt)
         self.assertIn("config.toml", inst_txt)
-        self.assertIn("count = $Count", inst_txt)
-        self.assertIn("shuffle_minutes = $Shuffle", inst_txt)
-        self.assertIn("shiny_sound = $SoundToml", inst_txt)
+        self.assertIn("@'", inst_txt)
+        self.assertIn("| & $VenvPython -", inst_txt)
+        self.assertNotIn("-c $CfgScript", inst_txt)
+        self.assertIn("count = {count_val}", inst_txt)
+        self.assertIn("shuffle_minutes = {shuffle_val}", inst_txt)
+        self.assertIn("shiny_sound = {sound_toml}", inst_txt)
 
         # Required uninstall.ps1 features
         self.assertIn("[switch]$PurgeData", uninst_txt)

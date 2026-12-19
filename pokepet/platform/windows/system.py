@@ -19,8 +19,11 @@ from ..linux.hypr import filter_walkable_windows
 
 # --- Win32 Extended Window Style & Overlay Constants ---
 
+GWL_STYLE = -16
 GWL_EXSTYLE = -20
 
+WS_THICKFRAME = 0x00040000
+WS_CAPTION = 0x00C00000
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
@@ -161,18 +164,19 @@ def apply_overlay_window_flags(
     try:
         current = int(get_long(int(hwnd), GWL_EXSTYLE))
         new_style = compute_overlay_ex_style(current, click_through=click_through)
-        set_long(int(hwnd), GWL_EXSTYLE, new_style)
-        set_pos = getattr(u32, "SetWindowPos", None)
-        if set_pos is not None:
-            set_pos(
-                int(hwnd),
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            )
+        if new_style != current:
+            set_long(int(hwnd), GWL_EXSTYLE, new_style)
+            set_pos = getattr(u32, "SetWindowPos", None)
+            if set_pos is not None:
+                set_pos(
+                    int(hwnd),
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                )
         return new_style
     except Exception:
         return 0
@@ -213,10 +217,20 @@ def evaluate_fullscreen_state(
     fg_rect: tuple[int, int, int, int] | None = None,
     monitor_rect: tuple[int, int, int, int] | None = None,
     fg_class: str = "",
+    *,
+    fg_is_maximized_framed: bool = False,
 ) -> bool:
-    """Determine if a fullscreen application/game is active from SHQueryUserNotificationState + foreground rect."""
-    if quns_state in (QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE):
+    """Determine if a fullscreen application/game is active from SHQueryUserNotificationState + foreground rect.
+
+    Note: Windows reports QUNS_BUSY (2) whenever Pokepet's own full-monitor WS_EX_TOPMOST overlay window
+    is visible. Only QUNS_RUNNING_D3D_FULL_SCREEN / QUNS_PRESENTATION_MODE are authoritative on their own;
+    for QUNS_BUSY and all other states, verify that a non-shell, non-maximized-framed foreground window
+    actually covers its monitor.
+    """
+    if quns_state in (QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE):
         return True
+    if fg_is_maximized_framed:
+        return False
     if fg_rect is not None and monitor_rect is not None:
         if fg_class.strip().lower() in IGNORED_SHELL_CLASSES:
             return False
@@ -686,17 +700,23 @@ class WindowsSystemBackend(SystemBackend):
         fg_rect: tuple[int, int, int, int] | None = None
         mon_rect: tuple[int, int, int, int] | None = None
         fg_class = ""
+        fg_is_maximized_framed = False
         u32 = _get_win32_dll("user32")
         if u32 is not None:
             try:
                 hwnd = int(u32.GetForegroundWindow())
-                if hwnd:
+                if hwnd and not u32.IsIconic(ctypes.c_void_p(hwnd)):
                     pid = ctypes.c_uint32(0)
                     u32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
                     if int(pid.value) != os.getpid():
                         cls_buf = ctypes.create_unicode_buffer(128)
                         u32.GetClassNameW(ctypes.c_void_p(hwnd), cls_buf, 128)
                         fg_class = cls_buf.value
+                        is_zoomed = bool(u32.IsZoomed(ctypes.c_void_p(hwnd)))
+                        get_long = getattr(u32, "GetWindowLongPtrW", None) or getattr(u32, "GetWindowLongW", None)
+                        win_style = int(get_long(ctypes.c_void_p(hwnd), GWL_STYLE)) if get_long is not None else 0
+                        has_frame = ((win_style & WS_CAPTION) == WS_CAPTION) or bool(win_style & WS_THICKFRAME)
+                        fg_is_maximized_framed = is_zoomed and has_frame
                         r = _RECT()
                         if u32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(r)):
                             fg_rect = (int(r.left), int(r.top), int(r.right), int(r.bottom))
@@ -710,7 +730,13 @@ class WindowsSystemBackend(SystemBackend):
             except Exception:
                 pass
 
-        return evaluate_fullscreen_state(quns_val, fg_rect, mon_rect, fg_class)
+        return evaluate_fullscreen_state(
+            quns_val,
+            fg_rect,
+            mon_rect,
+            fg_class,
+            fg_is_maximized_framed=fg_is_maximized_framed,
+        )
 
     def detect_screencast_active(self) -> bool:
         try:

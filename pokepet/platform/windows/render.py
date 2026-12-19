@@ -47,14 +47,14 @@ TICKS_PER_SECOND = 60.0
 
 _PYSIDE6_AVAILABLE = False
 Qt = QPointF = QRect = QRectF = None  # type: ignore[assignment]
-QBrush = QColor = QFont = QImage = QPainter = QPen = QPixmap = None  # type: ignore[assignment]
+QBrush = QColor = QFont = QImage = QPainter = QPen = QPixmap = QRegion = None  # type: ignore[assignment]
 QWidget = None  # type: ignore[assignment]
 
 
 def ensure_pyside6_loaded() -> bool:
     """Lazily import PySide6 classes only when actually needed (safe on Linux without PySide6)."""
     global _PYSIDE6_AVAILABLE, Qt, QPointF, QRect, QRectF
-    global QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap, QWidget
+    global QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap, QRegion, QWidget
 
     if _PYSIDE6_AVAILABLE:
         return True
@@ -70,6 +70,7 @@ def ensure_pyside6_loaded() -> bool:
         from PySide6.QtGui import QPainter as _QPainter
         from PySide6.QtGui import QPen as _QPen
         from PySide6.QtGui import QPixmap as _QPixmap
+        from PySide6.QtGui import QRegion as _QRegion
         from PySide6.QtWidgets import QWidget as _QWidget  # type: ignore[import-not-found]
     except Exception:
         return False
@@ -85,6 +86,7 @@ def ensure_pyside6_loaded() -> bool:
     QPainter = _QPainter
     QPen = _QPen
     QPixmap = _QPixmap
+    QRegion = _QRegion
     QWidget = _QWidget
     _PYSIDE6_AVAILABLE = True
     return True
@@ -245,27 +247,30 @@ class ScaledPixmapCache:
     ) -> None:
         self.max_entries = max(16, int(max_entries))
         self._scaler = scaler
-        self._cache: OrderedDict[tuple[int, float], Any] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, float, float], Any] = OrderedDict()
 
-    def get_scaled(self, src: Any, scale: float) -> Any:
+    def get_scaled(self, src: Any, scale: float, dpr: float = 1.0) -> Any:
         s_key = round(float(scale), 2)
-        if abs(s_key - 1.0) < 1e-3:
+        dpr_key = round(max(1.0, float(dpr)), 2)
+        if abs(s_key - 1.0) < 1e-3 and abs(dpr_key - 1.0) < 1e-3:
             return src
-        key = (id(src), s_key)
+        key = (id(src), s_key, dpr_key)
         hit = self._cache.get(key)
         if hit is not None:
             self._cache.move_to_end(key)
             return hit
 
         if self._scaler is not None:
-            dst = self._scaler(src, s_key)
+            dst = self._scaler(src, round(s_key * dpr_key, 2))
         else:
             ensure_pyside6_loaded()
-            sw = max(1, int(round(src.width() * s_key)))
-            sh = max(1, int(round(src.height() * s_key)))
+            sw = max(1, int(round(src.width() * s_key * dpr_key)))
+            sh = max(1, int(round(src.height() * s_key * dpr_key)))
             aspect = getattr(Qt.AspectRatioMode, "IgnoreAspectRatio", None) if hasattr(Qt, "AspectRatioMode") else getattr(Qt, "IgnoreAspectRatio")
             mode = getattr(Qt.TransformationMode, "FastTransformation", None) if hasattr(Qt, "TransformationMode") else getattr(Qt, "FastTransformation")
             dst = src.scaled(sw, sh, aspect, mode)
+            if abs(dpr_key - 1.0) >= 1e-3 and hasattr(dst, "setDevicePixelRatio"):
+                dst.setDevicePixelRatio(dpr_key)
 
         self._cache[key] = dst
         while len(self._cache) > self.max_entries:
@@ -624,6 +629,9 @@ def _create_overlay_window_class() -> type[Any]:
             self.redraw_area_calls: int = 0
             self._click_through: bool = True
             self._stealth_excluded: bool = False
+            self._win32_hwnd: int = 0
+            self._win32_click_through: bool | None = None
+            self._win32_stealth_excluded: bool = False
 
             self._setup_window()
 
@@ -644,9 +652,7 @@ def _create_overlay_window_class() -> type[Any]:
             self.setAttribute(getattr(wa, "WA_TranslucentBackground"), True)
             self.setAttribute(getattr(wa, "WA_TransparentForMouseEvents"), True)
             self.setAttribute(getattr(wa, "WA_ShowWithoutActivating"), True)
-            no_bg = getattr(wa, "WA_NoSystemBackground", None)
-            if no_bg is not None:
-                self.setAttribute(no_bg, True)
+            self.setAutoFillBackground(False)
 
             self.setGeometry(self.monitor.x, self.monitor.y, self.monitor.width, self.monitor.height)
             self.setMouseTracking(True)
@@ -657,15 +663,29 @@ def _create_overlay_window_class() -> type[Any]:
             except Exception:
                 return 0
 
+        def _sync_win32_flags(self) -> None:
+            hwnd = self._hwnd()
+            if not hwnd:
+                return
+            hwnd_changed = hwnd != self._win32_hwnd
+            if hwnd_changed:
+                self._win32_hwnd = hwnd
+                self._win32_click_through = None
+                self._win32_stealth_excluded = False
+            if self._win32_click_through is not self._click_through:
+                apply_overlay_window_flags(hwnd, click_through=self._click_through)
+                self._win32_click_through = self._click_through
+            if self._win32_stealth_excluded != self._stealth_excluded:
+                if set_window_stealth_affinity(hwnd, self._stealth_excluded):
+                    self._win32_stealth_excluded = self._stealth_excluded
+
         def apply_click_through(self) -> None:
             self._click_through = True
             wa = getattr(Qt, "WidgetAttribute", Qt)
-            self.setAttribute(getattr(wa, "WA_TransparentForMouseEvents"), True)
-            hwnd = self._hwnd()
-            if hwnd:
-                apply_overlay_window_flags(hwnd, click_through=True)
-                if self._stealth_excluded:
-                    set_window_stealth_affinity(hwnd, True)
+            attr = getattr(wa, "WA_TransparentForMouseEvents")
+            if not self.testAttribute(attr):
+                self.setAttribute(attr, True)
+            self._sync_win32_flags()
 
         def set_interactive_hitboxes(
             self,
@@ -674,24 +694,31 @@ def _create_overlay_window_class() -> type[Any]:
             """Temporarily remove WS_EX_TRANSPARENT so pet/grab mouse clicks reach the overlay."""
             self._click_through = False
             wa = getattr(Qt, "WidgetAttribute", Qt)
-            self.setAttribute(getattr(wa, "WA_TransparentForMouseEvents"), False)
-            hwnd = self._hwnd()
-            if hwnd:
-                apply_overlay_window_flags(hwnd, click_through=False)
+            attr = getattr(wa, "WA_TransparentForMouseEvents")
+            if self.testAttribute(attr):
+                self.setAttribute(attr, False)
+            self._sync_win32_flags()
 
         def apply_stealth_affinity(self, exclude_from_capture: bool) -> bool:
-            self._stealth_excluded = bool(exclude_from_capture)
+            want = bool(exclude_from_capture)
+            self._stealth_excluded = want
             hwnd = self._hwnd()
-            if hwnd:
-                return set_window_stealth_affinity(hwnd, self._stealth_excluded)
-            return False
+            if not hwnd:
+                return False
+            if hwnd == self._win32_hwnd and self._win32_stealth_excluded == want:
+                return True
+            ok = set_window_stealth_affinity(hwnd, want)
+            if ok:
+                self._win32_hwnd = hwnd
+                self._win32_stealth_excluded = want
+            return ok
 
         def showEvent(self, event: Any) -> None:
             super().showEvent(event)
-            self.setGeometry(self.monitor.x, self.monitor.y, self.monitor.width, self.monitor.height)
-            self.apply_click_through() if self._click_through else self.set_interactive_hitboxes([])
-            if self._stealth_excluded:
-                self.apply_stealth_affinity(True)
+            target_geo = QRect(self.monitor.x, self.monitor.y, self.monitor.width, self.monitor.height)
+            if self.geometry() != target_geo:
+                self.setGeometry(target_geo)
+            self._sync_win32_flags()
 
         def resizeEvent(self, event: Any) -> None:
             super().resizeEvent(event)
@@ -786,8 +813,22 @@ def _create_overlay_window_class() -> type[Any]:
             if not changed_rects:
                 return
 
+            dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+            dpi_pad = 1 if abs(dpr - 1.0) >= 1e-3 else 0
+            region = QRegion()
             for rx, ry, rw, rh in changed_rects:
-                self.update(QRect(rx, ry, rw, rh))
+                if dpi_pad:
+                    x0 = max(0, rx - dpi_pad)
+                    y0 = max(0, ry - dpi_pad)
+                    x1 = min(self.surface_width, rx + rw + dpi_pad)
+                    y1 = min(self.surface_height, ry + rh + dpi_pad)
+                    if x1 > x0 and y1 > y0:
+                        region = region.united(QRect(x0, y0, x1 - x0, y1 - y0))
+                else:
+                    region = region.united(QRect(rx, ry, rw, rh))
+
+            if not region.isEmpty():
+                self.update(region)
                 self.redraw_area_calls += 1
 
         # --- Pixel-art QPainter drawing helpers (parity with Linux Cairo) ---
@@ -1193,7 +1234,12 @@ def _create_overlay_window_class() -> type[Any]:
             alpha: float,
         ) -> None:
             """Draw a QPixmap with a light ATOP hex color tint while keeping alpha clean."""
+            pm_dpr = float(pixmap.devicePixelRatio()) if hasattr(pixmap, "devicePixelRatio") else 1.0
+            if pm_dpr <= 0.0:
+                pm_dpr = 1.0
             buf = QPixmap(pixmap.size())
+            if abs(pm_dpr - 1.0) >= 1e-3 and hasattr(buf, "setDevicePixelRatio"):
+                buf.setDevicePixelRatio(pm_dpr)
             transparent = getattr(Qt.GlobalColor, "transparent", None) if hasattr(Qt, "GlobalColor") else getattr(Qt, "transparent")
             buf.fill(transparent)
             bp = QPainter(buf)
@@ -1205,7 +1251,10 @@ def _create_overlay_window_class() -> type[Any]:
                 else getattr(QPainter, "CompositionMode_SourceAtop")
             )
             bp.setCompositionMode(comp_atop)
-            bp.fillRect(buf.rect(), _qcolor_rgba(tint_rgb[0], tint_rgb[1], tint_rgb[2], 0.18))
+            bp.fillRect(
+                QRectF(0.0, 0.0, buf.width() / pm_dpr, buf.height() / pm_dpr),
+                _qcolor_rgba(tint_rgb[0], tint_rgb[1], tint_rgb[2], 0.18),
+            )
             bp.end()
             p.setOpacity(alpha)
             p.drawPixmap(0, 0, buf)
@@ -1220,23 +1269,29 @@ def _create_overlay_window_class() -> type[Any]:
                 p.setRenderHint(getattr(rh, "Antialiasing"), False)
                 p.setRenderHint(getattr(rh, "SmoothPixmapTransform"), False)
 
-                cm = getattr(QPainter, "CompositionMode", QPainter)
-                p.setCompositionMode(getattr(cm, "CompositionMode_Clear"))
-                p.fillRect(event.rect(), _qcolor_rgba(0.0, 0.0, 0.0, 0.0))
-                p.setCompositionMode(getattr(cm, "CompositionMode_SourceOver"))
+                # With WA_TranslucentBackground, Qt's backing store automatically clears ONLY
+                # event.region() to transparent before calling paintEvent. Never clear event.rect()
+                # manually, as event.rect() is the bounding box spanning gaps between disjoint dirty rects.
+                paint_region = event.region()
+                if paint_region.isEmpty():
+                    paint_region = QRegion(event.rect())
 
                 if self.engine.debug_overlay:
                     self._draw_debug_overlay(p)
 
                 pets = self.engine.pets
-                if not pets:
+                recall_fxs = getattr(self.engine, "recall_fxs", [])
+                berries = getattr(self.engine, "berries", [])
+                eggs = getattr(self.engine, "eggs", [])
+                cap = getattr(self.engine, "capture_attempt", None)
+                if not pets and not recall_fxs and not berries and not eggs and cap is None:
                     return
 
-                clip_r = event.rect()
-                cx0, cy0 = float(clip_r.left()), float(clip_r.top())
-                cx1, cy1 = float(clip_r.right() + 1), float(clip_r.bottom() + 1)
-
                 scale = self.engine.scale
+                dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+                if dpr <= 0.0:
+                    dpr = 1.0
+                has_coord_scale = abs(self.coord_scale_x - 1.0) > 1e-4 or abs(self.coord_scale_y - 1.0) > 1e-4
                 show_labels = time.monotonic() < getattr(self.engine, "labels_until", 0.0)
                 tint_rgb = getattr(self.engine, "tint_rgb", None)
                 pixmap_cache: ScaledPixmapCache | None = getattr(self.engine, "scaled_cache", None)
@@ -1276,7 +1331,7 @@ def _create_overlay_window_class() -> type[Any]:
                     if local_rect is None:
                         continue
                     lx0, ly0, lw, lh = local_rect
-                    if lx0 + lw <= cx0 or lx0 >= cx1 or ly0 + lh <= cy0 or ly0 >= cy1:
+                    if not paint_region.intersects(QRect(lx0, ly0, lw, lh)):
                         continue
 
                     local_ax = round((pose.x - self.monitor.x) * self.coord_scale_x)
@@ -1304,6 +1359,8 @@ def _create_overlay_window_class() -> type[Any]:
 
                     p.save()
                     p.translate(float(local_ax), float(local_ay))
+                    if has_coord_scale:
+                        p.scale(self.coord_scale_x, self.coord_scale_y)
                     if pet.free_body is None and pet.is_turning_corner():
                         p.rotate(pet.current_render_angle_deg(pose.edge))
                     else:
@@ -1316,7 +1373,7 @@ def _create_overlay_window_class() -> type[Any]:
                         p.translate(draw_lx, draw_ly)
                         p.setOpacity(alpha)
                         if pixmap_cache is not None:
-                            p.drawPixmap(0, 0, pixmap_cache.get_scaled(sh_pm, pet_scale))
+                            p.drawPixmap(0, 0, pixmap_cache.get_scaled(sh_pm, pet_scale, dpr=dpr))
                         else:
                             p.scale(pet_scale, pet_scale)
                             p.drawPixmap(0, 0, sh_pm)
@@ -1343,7 +1400,7 @@ def _create_overlay_window_class() -> type[Any]:
                             and abs(pet.proc_scale_x - 1.0) <= 1e-4
                             and abs(pet.proc_scale_y - 1.0) <= 1e-4
                         ):
-                            scaled_pm = pixmap_cache.get_scaled(pixmap, pet_scale)
+                            scaled_pm = pixmap_cache.get_scaled(pixmap, pet_scale, dpr=dpr)
                             if tint_rgb is not None:
                                 self._draw_tinted_pixmap(p, scaled_pm, tint_rgb, alpha)
                             else:

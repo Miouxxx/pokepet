@@ -163,18 +163,23 @@ if ($Autostart) {
     Write-Step "Configuration de config.toml et du démarrage automatique Windows"
     $SoundEnabled = -not $NoSound
     $SoundToml = if ($SoundEnabled) { "true" } else { "false" }
-    $CfgScript = @"
+    $CfgScript = @'
 import re
+import sys
 from pokepet.config import ensure_default_config
+
+count_val = int(sys.argv[1])
+shuffle_val = float(sys.argv[2].replace(",", "."))
+sound_toml = sys.argv[3].strip().lower()
 cfg_path = ensure_default_config()
 text = cfg_path.read_text(encoding="utf-8")
-text = re.sub(r"(?m)^count\s*=\s*.*$", "count = $Count", text)
-text = re.sub(r"(?m)^shuffle_minutes\s*=\s*.*$", "shuffle_minutes = $Shuffle", text)
-text = re.sub(r"(?m)^shiny_sound\s*=\s*.*$", "shiny_sound = $SoundToml", text)
+text = re.sub(r"(?m)^count\s*=\s*.*$", f"count = {count_val}", text)
+text = re.sub(r"(?m)^shuffle_minutes\s*=\s*.*$", f"shuffle_minutes = {shuffle_val}", text)
+text = re.sub(r"(?m)^shiny_sound\s*=\s*.*$", f"shiny_sound = {sound_toml}", text)
 cfg_path.write_text(text, encoding="utf-8")
 print(f"config.toml mis a jour : {cfg_path}")
-"@
-    & $VenvPython -c $CfgScript
+'@
+    $CfgScript | & $VenvPython - "$Count" "$Shuffle" "$SoundToml"
     if ($LASTEXITCODE -ne 0) {
         throw "Échec de la mise à jour de config.toml."
     }
