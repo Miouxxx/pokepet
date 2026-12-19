@@ -1,0 +1,40 @@
+# Maintainer: Pokepet Contributors
+pkgname=pokepet
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Native Wayland/Hyprland Pokemon desktop pet overlay using GTK3 and gtk-layer-shell"
+arch=('any')
+url="https://github.com/pokepet/pokepet"
+license=('MIT')
+depends=(
+  'python'
+  'python-gobject'
+  'python-cairo'
+  'python-pillow'
+  'gtk3'
+  'gtk-layer-shell'
+)
+optdepends=(
+  'hyprland: multi-monitor coordinates, window walking, and fullscreen auto-pause'
+  'rofi: graphical quick launcher menu'
+  'playerctl: music dance integration'
+  'libnotify: desktop shiny notifications'
+  'pipewire: optional 8-bit shiny chime via pw-play'
+  'python-paho-mqtt: optional MQTT homelab bridge'
+)
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/../.."
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$startdir/../.."
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 integrations/pokepet-hook.zsh "$pkgdir/usr/share/pokepet/pokepet-hook.zsh"
+  install -Dm644 integrations/PokepetModule.qml "$pkgdir/usr/share/pokepet/PokepetModule.qml"
+}

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pokepet"
+version = "2.0.0"
+description = "Native Wayland/Hyprland Pokémon desktop pet overlay (GTK3 + gtk-layer-shell)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "Pillow>=10.0",
+    "pycairo>=1.24",
+    "PyGObject>=3.46",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+mqtt = ["paho-mqtt>=1.6"]
+
+[project.scripts]
+pokepet = "pokepet.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pokepet*"]

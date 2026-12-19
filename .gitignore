@@ -1,0 +1,32 @@
+# Heavy sprite repository & generated caches
+SpriteCollab/
+index.json
+pokeapi_meta.json
+weather_cache.json
+
+# User personal data & SQLite WAL files
+*.db
+*.db-wal
+*.db-shm
+last_state.json
+userdata/
+custom/
+
+# Build, Python & test artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# Compiled native benchmark binary
+native/pokepet-native
+native/*.o
