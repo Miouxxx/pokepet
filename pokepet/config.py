@@ -34,8 +34,10 @@ wallpaper_palette = false  # biaiser le tirage selon la palette du wallpaper
 lru_cache_size = 256       # nombre max de surfaces Cairo pré-scalées en cache
 
 [behavior]
-walk_on_windows = false    # marcher sur le bord supérieur des fenêtres visibles
-free_flight = false        # vol sinusoïdal pour Pokémon Vol/lévitants
+walk_on_windows = false       # marcher/sauter sur le bord supérieur des fenêtres (off par défaut pour tiling Hyprland)
+windows_floating_only = true  # en mode --windows, ignorer les fenêtres en tiling et quasi plein écran
+screen_jumps = false          # sauts paraboliques et chutes libres traversant le milieu de l'écran (ex. lâcher le plafond)
+free_flight = false           # vol sinusoïdal pour Pokémon Vol/lévitants
 day_night_cycle = true     # siestes plus fréquentes la nuit
 cursor_reaction = false    # réagir à la proximité du curseur (click-through)
 cursor_fade = false        # réduire l'opacité à ~25% sous le curseur
@@ -117,6 +119,8 @@ class PokepetConfig:
     lru_cache_size: int = 256
     # behavior
     walk_on_windows: bool = False
+    windows_floating_only: bool = True
+    screen_jumps: bool = False
     free_flight: bool = False
     day_night_cycle: bool = True
     cursor_reaction: bool = False
@@ -226,6 +230,10 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
         if isinstance(v, dict):
             monitor_profiles[str(k)] = dict(v)
 
+    raw_walk_windows = beh.get("walk_on_windows")
+    if raw_walk_windows is None:
+        raw_walk_windows = beh.get("windows", False)
+
     return PokepetConfig(
         scale=_clamp_float(gen.get("scale", 2.0), 0.5, 8.0, 2.0),
         layer=layer,
@@ -243,7 +251,9 @@ def load_config(path: Path = CONFIG_FILE, create_if_missing: bool = True) -> Pok
         night_tint=bool(vis.get("night_tint", False)),
         wallpaper_palette=bool(vis.get("wallpaper_palette", False)),
         lru_cache_size=max(32, min(4096, int(vis.get("lru_cache_size", 256) or 256))),
-        walk_on_windows=bool(beh.get("walk_on_windows", False)),
+        walk_on_windows=bool(raw_walk_windows),
+        windows_floating_only=bool(beh.get("windows_floating_only", True)),
+        screen_jumps=bool(beh.get("screen_jumps", False)),
         free_flight=bool(beh.get("free_flight", False)),
         day_night_cycle=bool(beh.get("day_night_cycle", True)),
         cursor_reaction=bool(beh.get("cursor_reaction", False)),

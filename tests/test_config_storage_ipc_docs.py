@@ -25,7 +25,11 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             self.assertTrue(cfg_path.is_file())
             self.assertEqual(cfg.scale, 2.0)
             self.assertEqual(cfg.shiny_rate, 0.1)
-            # Heavy/intrusive features must be OFF by default
+            # Heavy/intrusive features and tiling-incompatible window/screen jumps must be OFF by default
+            self.assertFalse(cfg.walk_on_windows)
+            self.assertTrue(cfg.windows_floating_only)
+            self.assertFalse(cfg.screen_jumps)
+            self.assertFalse(cfg.free_flight)
             self.assertFalse(cfg.weather_enabled)
             self.assertFalse(cfg.web_enabled)
             self.assertFalse(cfg.webhook_enabled)
@@ -33,11 +37,18 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             self.assertFalse(cfg.shiny_sound)
             self.assertFalse(cfg.typing_reaction)
 
-            cfg_path.write_text("[general]\nscale = 3.5\nshiny_rate = 0.25\nfloor_only = true\n", encoding="utf-8")
+            cfg_path.write_text(
+                "[general]\nscale = 3.5\nshiny_rate = 0.25\nfloor_only = true\n"
+                "[behavior]\nwindows = true\nwindows_floating_only = false\nscreen_jumps = true\n",
+                encoding="utf-8",
+            )
             cfg2 = load_config(cfg_path, create_if_missing=False)
             self.assertEqual(cfg2.scale, 3.5)
             self.assertEqual(cfg2.shiny_rate, 0.25)
             self.assertTrue(cfg2.floor_only)
+            self.assertTrue(cfg2.walk_on_windows)
+            self.assertFalse(cfg2.windows_floating_only)
+            self.assertTrue(cfg2.screen_jumps)
 
     def test_sqlite_wal_storage(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

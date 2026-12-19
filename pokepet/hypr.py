@@ -254,7 +254,141 @@ def query_hyprland_monitors() -> list[HyprMonitorInfo]:
     return parse_hyprland_monitors(raw)
 
 
-def query_hyprland_clients(active_workspaces_only: bool = True) -> list[WindowRect]:
+def parse_hyprland_clients(
+    raw_data: Any,
+    active_workspaces: set[int] | None = None,
+    *,
+    floating_only: bool = False,
+) -> list[WindowRect]:
+    """Parse JSON items from `hyprctl clients -j` into WindowRect instances."""
+    if not isinstance(raw_data, list):
+        return []
+    rects: list[WindowRect] = []
+    for c in raw_data:
+        if not isinstance(c, dict) or not c.get("mapped") or c.get("hidden"):
+            continue
+        is_floating = bool(c.get("floating"))
+        if floating_only and not is_floating:
+            continue
+        ws = c.get("workspace") if isinstance(c.get("workspace"), dict) else {}
+        ws_id = int(ws.get("id") or 0)
+        if active_workspaces and ws_id not in active_workspaces:
+            continue
+        at = c.get("at") or [0, 0]
+        size = c.get("size") or [0, 0]
+        if len(at) < 2 or len(size) < 2 or int(size[0]) <= 0 or int(size[1]) <= 0:
+            continue
+        rects.append(
+            WindowRect(
+                address=str(c.get("address") or ""),
+                title=str(c.get("title") or ""),
+                window_class=str(c.get("class") or ""),
+                x=int(at[0]),
+                y=int(at[1]),
+                width=int(size[0]),
+                height=int(size[1]),
+                workspace_id=ws_id,
+                monitor_id=int(c.get("monitor") or 0),
+                floating=is_floating,
+                fullscreen=bool(c.get("fullscreen")),
+            )
+        )
+    return rects
+
+
+def _monitor_for_window(win: WindowRect, monitors: list[MonitorInfo]) -> MonitorInfo | None:
+    if not monitors:
+        return None
+    cx = win.x + win.width * 0.5
+    cy = win.y + win.height * 0.5
+    for m in monitors:
+        if m.x <= cx <= m.x + m.width and m.y <= cy <= m.y + m.height:
+            return m
+    best_m: MonitorInfo | None = None
+    best_area = 0.0
+    for m in monitors:
+        ox = max(0.0, min(win.x + win.width, m.x + m.width) - max(win.x, m.x))
+        oy = max(0.0, min(win.y + win.height, m.y + m.height) - max(win.y, m.y))
+        area = ox * oy
+        if area > best_area:
+            best_area = area
+            best_m = m
+    if best_m is not None:
+        return best_m
+    return min(
+        monitors,
+        key=lambda m: (cx - (m.x + m.width * 0.5)) ** 2 + (cy - (m.y + m.height * 0.5)) ** 2,
+    )
+
+
+def is_walkable_window(
+    win: WindowRect,
+    monitors: list[MonitorInfo] | None = None,
+    *,
+    floating_only: bool = True,
+    min_width_px: int = 120,
+    max_width_ratio: float = 0.85,
+    max_height_ratio: float = 0.85,
+    min_top_margin_px: int = 48,
+) -> bool:
+    """Return True if a Hyprland window is suitable as a walkable top ledge in tiling environments.
+
+    By default ignores tiling windows (`floating == False`), fullscreen / quasi-fullscreen windows
+    (>= 85% of screen width or height), and windows whose top edge sits too close to the screen top.
+    """
+    if getattr(win, "fullscreen", False):
+        return False
+    if getattr(win, "width", 0) < min_width_px or getattr(win, "height", 0) <= 0:
+        return False
+    if floating_only and not getattr(win, "floating", False):
+        return False
+
+    mon = _monitor_for_window(win, monitors or [])
+    if mon is not None:
+        if win.width >= mon.width * max_width_ratio:
+            return False
+        if win.height >= mon.height * max_height_ratio:
+            return False
+        if (win.y - mon.y) < min_top_margin_px:
+            return False
+        if win.y >= mon.y + mon.height - 24:
+            return False
+    elif win.y < min_top_margin_px:
+        return False
+    return True
+
+
+def filter_walkable_windows(
+    windows: list[WindowRect],
+    monitors: list[MonitorInfo] | None = None,
+    *,
+    floating_only: bool = True,
+    min_width_px: int = 120,
+    max_width_ratio: float = 0.85,
+    max_height_ratio: float = 0.85,
+    min_top_margin_px: int = 48,
+) -> list[WindowRect]:
+    """Filter Hyprland clients to keep only valid walkable ledges (floating, non-quasi-fullscreen)."""
+    return [
+        w
+        for w in windows
+        if is_walkable_window(
+            w,
+            monitors=monitors,
+            floating_only=floating_only,
+            min_width_px=min_width_px,
+            max_width_ratio=max_width_ratio,
+            max_height_ratio=max_height_ratio,
+            min_top_margin_px=min_top_margin_px,
+        )
+    ]
+
+
+def query_hyprland_clients(
+    active_workspaces_only: bool = True,
+    floating_only: bool = False,
+    monitors: list[MonitorInfo] | None = None,
+) -> list[WindowRect]:
     """Query visible Hyprland windows (`hyprctl clients -j`) for debug overlay / window walking."""
     active_ws: set[int] = set()
     if active_workspaces_only:
@@ -290,36 +424,14 @@ def query_hyprland_clients(active_workspaces_only: bool = True) -> list[WindowRe
         items = json.loads(proc.stdout)
     except json.JSONDecodeError:
         return []
-    if not isinstance(items, list):
-        return []
 
-    rects: list[WindowRect] = []
-    for c in items:
-        if not isinstance(c, dict) or not c.get("mapped") or c.get("hidden"):
-            continue
-        ws = c.get("workspace") if isinstance(c.get("workspace"), dict) else {}
-        ws_id = int(ws.get("id") or 0)
-        if active_workspaces_only and active_ws and ws_id not in active_ws:
-            continue
-        at = c.get("at") or [0, 0]
-        size = c.get("size") or [0, 0]
-        if len(at) < 2 or len(size) < 2 or int(size[0]) <= 0 or int(size[1]) <= 0:
-            continue
-        rects.append(
-            WindowRect(
-                address=str(c.get("address") or ""),
-                title=str(c.get("title") or ""),
-                window_class=str(c.get("class") or ""),
-                x=int(at[0]),
-                y=int(at[1]),
-                width=int(size[0]),
-                height=int(size[1]),
-                workspace_id=ws_id,
-                monitor_id=int(c.get("monitor") or 0),
-                floating=bool(c.get("floating")),
-                fullscreen=bool(c.get("fullscreen")),
-            )
-        )
+    rects = parse_hyprland_clients(
+        items,
+        active_workspaces=active_ws if active_workspaces_only else None,
+        floating_only=floating_only,
+    )
+    if monitors is not None:
+        return filter_walkable_windows(rects, monitors=monitors, floating_only=floating_only)
     return rects
 
 

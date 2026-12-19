@@ -26,22 +26,18 @@ except ImportError:
 
 from . import STATE_FILE, ensure_userdata_layout, pid_path, socket_path
 from .behaviors import (
-    GRAVITY_PX_S2,
     ActiveDuel,
     ChaseGame,
-    FreeBodyState,
     MiniBattle,
     PokeballFX,
-    find_landing_surface,
-    launch_parabolic_jump,
     snap_world_to_track_s,
-    start_free_flight,
-    start_gravity_fall,
+    step_free_bodies,
 )
 from .config import PokepetConfig, load_config
 from .hypr import (
     HyprEventListener,
     WindowRect,
+    filter_walkable_windows,
     match_gdk_and_hypr_monitors,
     query_hyprland_clients,
     query_hyprland_monitors,
@@ -59,6 +55,7 @@ from .index import (
 from .interactions import (
     CursorTracker,
     ThrowBody,
+    away_facing_on_edge,
     compute_corner_positions,
     detect_screencast_active,
     step_throw_body,
@@ -125,6 +122,8 @@ class PokepetOverlay:
         opacity: float | None = None,
         tint: str | None = None,
         walk_on_windows: bool | None = None,
+        windows_floating_only: bool | None = None,
+        screen_jumps: bool | None = None,
         free_flight: bool | None = None,
         real_scale: bool | None = None,
         corner_guardians: bool = False,
@@ -178,6 +177,10 @@ class PokepetOverlay:
 
         # Vague 3: windows walking (#1-#3), free flight (#4), real scale (#10), Poké Ball FX (#11), mini-battles & Duel (#5/#13/#14)
         self.walk_on_windows: bool = bool(self.config.walk_on_windows if walk_on_windows is None else walk_on_windows)
+        self.windows_floating_only: bool = bool(
+            self.config.windows_floating_only if windows_floating_only is None else windows_floating_only
+        )
+        self.screen_jumps: bool = bool(self.config.screen_jumps if screen_jumps is None else screen_jumps)
         self.free_flight: bool = bool(self.config.free_flight if free_flight is None else free_flight)
         self.real_scale: bool = bool(self.config.real_scale if real_scale is None else real_scale)
         self.visible_windows: list[WindowRect] = []
@@ -838,23 +841,32 @@ class PokepetOverlay:
                 if self.cursor_tracker.is_approaching_fast(pose.x, cy_center):
                     p.interact_cooldown_until = now + 2.5
                     p.trigger_hop_reaction()
-                    away = 1 if pose.x >= cs.x else -1
+                    away = away_facing_on_edge(pose.edge, pose.x, pose.y, cs.x, cs.y)
                     p.enter_walk(facing=away, dash=True)
                     p.show_emotion("exclaim", duration=0.8)
                     flags[idx] = True
                 elif dist < 52.0:
                     p.interact_cooldown_until = now + 4.0
-                    p.facing = 1 if cs.x >= pose.x else -1
+                    p.facing = -away_facing_on_edge(pose.edge, pose.x, pose.y, cs.x, cs.y)
                     p.trigger_attack()
                     flags[idx] = True
         return flags
 
     def _refresh_windows_if_needed(self, now: float) -> None:
         if not (self.walk_on_windows or self.debug_overlay):
+            self.visible_windows = []
             return
         if self._win_dirty or now >= self._win_refresh_at:
-            self.visible_windows = query_hyprland_clients(active_workspaces_only=True)
-            self.debug_windows = self.visible_windows
+            raw_windows = query_hyprland_clients(active_workspaces_only=True)
+            self.debug_windows = raw_windows
+            if self.walk_on_windows:
+                self.visible_windows = filter_walkable_windows(
+                    raw_windows,
+                    self.track.monitors,
+                    floating_only=self.windows_floating_only,
+                )
+            else:
+                self.visible_windows = []
             self._win_dirty = False
             self._win_refresh_at = now + 1.2
 
@@ -1528,116 +1540,17 @@ class PokepetOverlay:
 
     def _update_free_bodies(self, dt_s: float) -> list[bool]:
         """Step window walking (#1), parabolic jumps (#2), gravity falls (#3), and free flight (#4)."""
-        flags = [False] * len(self.pets)
-        win_by_addr = {w.address: w for w in self.visible_windows if not w.fullscreen and w.width >= 120}
-        usable_wins = list(win_by_addr.values())
-
-        for idx, pet in enumerate(self.pets):
-            fb: FreeBodyState | None = pet.free_body
-            if fb is not None:
-                flags[idx] = True
-                if fb.mode == "window":
-                    w = win_by_addr.get(fb.window_addr)
-                    if w is None or abs(w.y - fb.gy) > 12 or w.width < 120:
-                        # Window closed or moved -> gravity fall (#3)
-                        pet.free_body = start_gravity_fall(fb.gx, fb.gy, vx=pet.facing * 24.0)
-                        pet.show_emotion("exclaim", duration=0.8)
-                        continue
-                    fb.ledge_x0 = float(w.x + 18)
-                    fb.ledge_x1 = float(w.x + w.width - 18)
-                    fb.gy = float(w.y)
-                    fb.window_time_left -= dt_s
-                    if pet.state == PokemonPet.STATE_WALK:
-                        fb.gx += pet.facing * pet.speed * dt_s
-                        if fb.gx <= fb.ledge_x0:
-                            fb.gx = fb.ledge_x0
-                            pet.facing = 1
-                        elif fb.gx >= fb.ledge_x1:
-                            fb.gx = fb.ledge_x1
-                            pet.facing = -1
-                    if fb.window_time_left <= 0.0:
-                        # Jump parabolically to another nearby window or down to floor (#2)
-                        other = [ow for ow in usable_wins if ow.address != fb.window_addr and abs(ow.x - fb.gx) < 600]
-                        if other and random.random() < 0.55:
-                            target_w = random.choice(other)
-                            tx = max(target_w.x + 24.0, min(target_w.x + target_w.width - 24.0, fb.gx + random.uniform(-220.0, 220.0)))
-                            pet.facing = 1 if tx >= fb.gx else -1
-                            pet.free_body = launch_parabolic_jump(fb.gx, fb.gy, tx, float(target_w.y))
-                        else:
-                            floor_y = max((m.y + m.height for m in self.track.monitors), default=fb.gy + 200.0)
-                            tx = fb.gx + pet.facing * random.uniform(60.0, 140.0)
-                            pet.free_body = launch_parabolic_jump(fb.gx, fb.gy, tx, float(floor_y), flight_time=0.62)
-                        pet.emit_dust(landing=False)
-
-                elif fb.mode == "air":
-                    prev_y = fb.gy
-                    fb.vy += GRAVITY_PX_S2 * dt_s
-                    fb.gx += fb.vx * dt_s
-                    fb.gy += fb.vy * dt_s
-                    if fb.vx > 1.0:
-                        pet.facing = 1
-                    elif fb.vx < -1.0:
-                        pet.facing = -1
-                    surface, land_y, win_obj = find_landing_surface(fb.gx, prev_y, fb.gy, usable_wins, self.track)
-                    if surface == "window" and win_obj is not None:
-                        pet.free_body = FreeBodyState(
-                            mode="window",
-                            gx=max(win_obj.x + 18.0, min(win_obj.x + win_obj.width - 18.0, fb.gx)),
-                            gy=land_y,
-                            window_addr=win_obj.address,
-                            ledge_x0=float(win_obj.x + 18),
-                            ledge_x1=float(win_obj.x + win_obj.width - 18),
-                            window_time_left=random.uniform(7.0, 14.0),
-                        )
-                        pet.landing_bounce_s = 0.24
-                        pet.emit_dust(landing=True)
-                    elif surface == "floor":
-                        pet.s = snap_world_to_track_s(fb.gx, land_y, self.track)
-                        pet.free_body = None
-                        pet.landing_bounce_s = 0.24
-                        pet.emit_dust(landing=True)
-                        pet.enter_walk(facing=pet.facing)
-
-                elif fb.mode == "flight":
-                    fb.flight_time_left -= dt_s
-                    fb.flight_phase = (fb.flight_phase + dt_s * 3.2) % math.tau
-                    fb.gx += fb.vx * dt_s
-                    target_y = fb.flight_base_y + math.sin(fb.flight_phase) * 26.0
-                    fb.gy += (target_y - fb.gy) * min(1.0, dt_s * 4.5)
-                    min_x = min((m.x + 40 for m in self.track.monitors), default=40)
-                    max_x = max((m.x + m.width - 40 for m in self.track.monitors), default=1880)
-                    if fb.gx <= min_x:
-                        fb.gx = float(min_x)
-                        fb.vx = abs(fb.vx)
-                    elif fb.gx >= max_x:
-                        fb.gx = float(max_x)
-                        fb.vx = -abs(fb.vx)
-                    pet.facing = 1 if fb.vx >= 0 else -1
-                    if fb.flight_time_left <= 0.0:
-                        pet.free_body = start_gravity_fall(fb.gx, fb.gy, vx=fb.vx * 0.4)
-                continue
-
-            # Opportunity to detach from perimeter onto a window (#1), drop from ceiling (#3), or take flight (#4)
-            if self.active_duel is not None or pet.state != PokemonPet.STATE_WALK:
-                continue
-            pose = self.track.pose_at(pet.s)
-            if self.free_flight and pet.is_flying and random.random() < dt_s * 0.06:
-                pet.free_body = start_free_flight(pose.x, pose.y, pet.facing, self.track.monitors, duration_s=random.uniform(6.0, 12.0))
-                pet.show_emotion("note", duration=1.2)
-                flags[idx] = True
-            elif self.walk_on_windows and usable_wins and pose.edge == "BOTTOM" and random.random() < dt_s * 0.08:
-                cand = [w for w in usable_wins if abs((w.x + w.width * 0.5) - pose.x) < 420]
-                if cand:
-                    w = random.choice(cand)
-                    tx = max(w.x + 24.0, min(w.x + w.width - 24.0, pose.x))
-                    pet.free_body = launch_parabolic_jump(pose.x, pose.y, tx, float(w.y), flight_time=0.65)
-                    pet.emit_dust(landing=False)
-                    flags[idx] = True
-            elif self.walk_on_windows and pose.edge == "TOP" and random.random() < dt_s * 0.03:
-                # Occasionally let go of the ceiling with gravity fall (#3)
-                pet.free_body = start_gravity_fall(pose.x, pose.y + 8.0, vx=pet.facing * 20.0)
-                flags[idx] = True
-        return flags
+        return step_free_bodies(
+            self.pets,
+            dt_s,
+            self.track,
+            self.visible_windows,
+            walk_on_windows=self.walk_on_windows,
+            windows_floating_only=self.windows_floating_only,
+            screen_jumps=self.screen_jumps,
+            free_flight=self.free_flight,
+            duel_active=self.active_duel is not None,
+        )
 
     def drop_berry(self, name: str | None = None) -> dict[str, Any]:
         """Drop a pixel-art berry onto a monitor floor (#42)."""
@@ -2369,8 +2282,22 @@ class PokepetOverlay:
 
         if cmd == "windows":
             self.walk_on_windows = bool(req.get("enabled", not self.walk_on_windows))
+            if "floating_only" in req and req["floating_only"] is not None:
+                self.windows_floating_only = bool(req["floating_only"])
             self._win_dirty = True
-            return {"ok": True, "walk_on_windows": self.walk_on_windows}
+            if not self.walk_on_windows:
+                self.visible_windows = []
+                for p in self.pets:
+                    if p.free_body is not None and p.free_body.mode in ("window", "air"):
+                        p.s = snap_world_to_track_s(p.free_body.gx, p.free_body.gy, self.track)
+                        p.free_body = None
+                        p.enter_walk(facing=p.facing)
+                self._queue_draw_all(force_full=True)
+            return {
+                "ok": True,
+                "walk_on_windows": self.walk_on_windows,
+                "windows_floating_only": self.windows_floating_only,
+            }
 
         if cmd == "free_flight":
             self.free_flight = bool(req.get("enabled", not self.free_flight))
@@ -2690,6 +2617,7 @@ class PokepetOverlay:
                         "y": round(pose.y, 1),
                         "edge": pose.edge,
                         "edge_fr": (p.free_body.mode if p.free_body is not None else EDGE_LABELS_FR.get(pose.edge, pose.edge.lower())),
+                        "free_body": p.free_body.mode if p.free_body is not None else None,
                         "monitor": mon.name if mon is not None else None,
                     }
                 )
@@ -2702,6 +2630,8 @@ class PokepetOverlay:
                 "tint": self.tint_str,
                 "scaled_cache_size": len(self.scaled_cache),
                 "walk_on_windows": self.walk_on_windows,
+                "windows_floating_only": self.windows_floating_only,
+                "screen_jumps": self.screen_jumps,
                 "free_flight": self.free_flight,
                 "real_scale": self.real_scale,
                 "duel_active": self.active_duel is not None,
@@ -2914,7 +2844,7 @@ def parse_args(argv: list[str], cfg: PokepetConfig | None = None) -> argparse.Na
         "--windows",
         action="store_true",
         default=c.walk_on_windows,
-        help="Autoriser la marche et les sauts sur le bord supérieur des fenêtres visibles",
+        help="Autoriser la marche/les sauts sur les fenêtres flottantes visibles (ignore le tiling par défaut)",
     )
     parser.add_argument(
         "--free-flight",

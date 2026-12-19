@@ -202,7 +202,7 @@ Exemple à ajouter dans `~/.config/hypr/hyprland.conf` (ou ton gestionnaire de r
 Toutes les options réseau, audio, météo ou intrusives sont **désactivées par défaut**. Sections principales :
 - `[general]` : `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale`, `debug_overlay`.
 - `[visuals]` : `shadows`, `mega_legendary_aura`, `type_particles`, `tint`, `night_tint`, `wallpaper_palette`, `lru_cache_size`.
-- `[behavior]` : `walk_on_windows`, `free_flight`, `day_night_cycle`, `cursor_reaction`, `cursor_fade`, `auto_pause_fullscreen`, `stealth_auto`, `battery_eco`.
+- `[behavior]` : `walk_on_windows` (off par défaut), `windows_floating_only` (on par défaut — ignore tiling et quasi plein écran en mode `--windows`), `screen_jumps` (off par défaut), `free_flight`, `day_night_cycle`, `cursor_reaction`, `cursor_fade`, `auto_pause_fullscreen`, `stealth_auto`, `battery_eco`.
 - `[rpg]` : `evolution_enabled`, `rarity_weights`, `wild_encounters`, `shiny_sound`, `shiny_notify`.
 - `[integrations]` : `music_dance`, `cpu_reaction`, `battery_reaction`, `dbus_notifications`, `weather_enabled`.
 - `[network]` : `web_enabled`, `webhook_enabled`, `mqtt_enabled`, `link_enabled`, `discord_rpc`.
@@ -215,7 +215,7 @@ Toutes les options réseau, audio, météo ou intrusives sont **désactivées pa
 Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatibilité `pokepet_engine.py`, `pokepet_index.py` et `~/.local/bin/pokepet`) :
 - `pokepet/index.py` — Indexation rapide FR/EN/fuzzy, `dedup_key`, `get_shiny_variant`, `pick_random` (`has_real_walk`, filtres avancés).
 - `pokepet/physics.py` — Périmètre extérieur unifié (`build_union_outer_perimeter`), physique curviligne, particules shiny/Ultra-Shiny, virages lissés 150 ms, animations procédurales.
-- `pokepet/behaviors.py` — Marche sur fenêtres (`--windows`), sauts paraboliques, gravité/rebonds, vol libre, bulles d'émotions, particules d'attaque par type, mini-combats & Mode Duel.
+- `pokepet/behaviors.py` — Marche sur fenêtres flottantes (`--windows`), sauts paraboliques, gravité/rebonds, vol libre, bulles d'émotions, particules d'attaque par type, mini-combats & Mode Duel (ancrage strict au périmètre par défaut pour Hyprland tiling).
 - `pokepet/interactions.py` — Suivi/esquive/fade curseur click-through, modes temporaires `pet`/`grab`, détection stealth/screencast, gardiens d'angles.
 - `pokepet/rpg.py` — Charme Chroma, son rétro 8-bit (`pw-play`), évolutions, Méga-Évolutions, baies, Œufs, captures sauvages, météo Open-Meteo, notifications `notify-send`.
 - `pokepet/integrations.py` — CPU/GPU sans réveil D3cold, batterie & mode éco, MPRIS/playerctl, Pomodoro, Webhook/MQTT, `logind` `PrepareForSleep`, teinte nocturne, palette wallpaper, accueil quotidien.
@@ -225,7 +225,7 @@ Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatib
 - `pokepet/engine.py` — Contrôleur central `PokepetOverlay`, serveur socket Unix `$XDG_RUNTIME_DIR/pokepet.sock`, signaux.
 - `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian et CLI.
 - `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim (`~/.config/nvim/lua/pokepet.lua`), service systemd user, prototype C natif et packaging Arch.
-- `tests/` — Suite de tests permanente (`54` tests exécutés avec `pytest`).
+- `tests/` — Suite de tests permanente (`57` tests exécutés avec `pytest`).
 
 ---
 

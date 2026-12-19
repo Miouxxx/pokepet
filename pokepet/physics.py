@@ -770,8 +770,8 @@ class PokemonPet:
         self.show_emotion("question", duration=1.0)
 
     def trigger_hop_reaction(self) -> None:
-        """Quick small hop + dust puff (cursor dodge #22, workspace switch #26, typing #20)."""
-        self._hop_timer_s = 0.34
+        """Discreet edge-anchored micro-hop + dust puff (cursor dodge #22, workspace switch #26, typing #20)."""
+        self._hop_timer_s = 0.28
         self.emit_dust(landing=False)
 
     def show_emotion(self, kind: str, duration: float = 1.6) -> None:
@@ -1090,8 +1090,8 @@ class PokemonPet:
             changed = True
         if self._hop_timer_s > 0.0:
             self._hop_timer_s = max(0.0, self._hop_timer_s - dt_s)
-            u = 1.0 - (self._hop_timer_s / 0.34)
-            self.y_offset_px = -math.sin(u * math.pi) * (15.0 * self.scale)
+            u = 1.0 - (self._hop_timer_s / 0.28)
+            self.y_offset_px = -math.sin(u * math.pi) * (8.0 * self.scale)
             if self._hop_timer_s <= 0.0:
                 self.y_offset_px = 0.0
             changed = True

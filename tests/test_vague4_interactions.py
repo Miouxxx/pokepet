@@ -10,6 +10,7 @@ from pokepet.interactions import (
     CursorState,
     CursorTracker,
     ThrowBody,
+    away_facing_on_edge,
     compute_corner_positions,
     detect_screencast_active,
     step_throw_body,
@@ -73,6 +74,12 @@ class TestVague4Interactions(unittest.TestCase):
 
         pet.cursor_fade_mult = 0.25
         self.assertAlmostEqual(pet.effective_alpha(1.0), 0.25)
+
+    def test_away_facing_on_all_perimeter_edges(self) -> None:
+        self.assertEqual(away_facing_on_edge("BOTTOM", 500.0, 1080.0, 400.0, 1050.0), 1)
+        self.assertEqual(away_facing_on_edge("TOP", 500.0, 0.0, 400.0, 20.0), -1)
+        self.assertEqual(away_facing_on_edge("RIGHT", 1920.0, 300.0, 1880.0, 450.0), 1)
+        self.assertEqual(away_facing_on_edge("LEFT", 0.0, 600.0, 20.0, 450.0), 1)
 
     def test_detect_screencast_runs_safely(self) -> None:
         val = detect_screencast_active()

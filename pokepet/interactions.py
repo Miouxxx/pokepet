@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .hypr import query_hyprland_cursorpos
-from .physics import PerimeterTrack
+from .physics import EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, PerimeterTrack
 
 
 def detect_screencast_active() -> bool:
@@ -95,6 +95,23 @@ class CursorTracker:
             return False
         dot = (dx * self.state.vx + dy * self.state.vy) / (dist * self.state.speed)
         return dot > 0.55
+
+
+def away_facing_on_edge(
+    edge: str,
+    pose_x: float,
+    pose_y: float,
+    cursor_x: float,
+    cursor_y: float,
+) -> int:
+    """Return perimeter facing (+1/-1 along +s/-s) that moves away from the cursor while staying glued to the edge."""
+    if edge == EDGE_TOP:
+        return -1 if pose_x >= cursor_x else 1
+    if edge == EDGE_RIGHT:
+        return 1 if pose_y <= cursor_y else -1
+    if edge == EDGE_LEFT:
+        return 1 if pose_y >= cursor_y else -1
+    return 1 if pose_x >= cursor_x else -1
 
 
 def compute_corner_positions(track: PerimeterTrack, inset_px: float = 46.0) -> list[float]:

@@ -642,10 +642,15 @@ def cmd_status(_args: argparse.Namespace) -> int:
     op_txt = f", opacité={op:g}" if op < 0.999 else ""
     tint_s = str(st.get("tint") or "")
     tint_txt = f", teinte={tint_s}" if tint_s else ""
+    win_txt = (
+        f", windows={'flottantes' if st.get('windows_floating_only', True) else 'toutes'}"
+        if st.get("walk_on_windows")
+        else ""
+    )
     print(
         f"Statut : actif (PID {st['pid']}, scale={st['scale']}{spd_txt}{op_txt}{tint_txt}, "
         f"layer={st['layer']}, mode={mode}, shiny_rate={format_shiny_rate(shiny_rate)}, "
-        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{dbg_txt}{pause_txt})"
+        f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{win_txt}{dbg_txt}{pause_txt})"
     )
     if monitors:
         segs = " | ".join(
@@ -1528,7 +1533,7 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
         "--windows",
         action="store_true",
         default=c.walk_on_windows,
-        help="Marcher et sauter sur le bord supérieur des fenêtres visibles",
+        help="Marcher/sauter sur les fenêtres flottantes visibles (ignore le tiling par défaut)",
     )
     p_start.add_argument(
         "--free-flight",
