@@ -15,7 +15,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pokepet import get_share_dir  # noqa: E402
-from pokepet.metadata import load_metadata  # noqa: E402
+from pokepet.metadata import fetch_and_cache_metadata, load_metadata  # noqa: E402
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 BASE_DIR = _SCRIPT_DIR if (_SCRIPT_DIR / "SpriteCollab").is_dir() else get_share_dir()
@@ -378,7 +378,16 @@ def build_index() -> dict[str, Any]:
     with TRACKER_PATH.open("r", encoding="utf-8") as f:
         tracker = json.load(f)
 
-    meta_by_dex = load_metadata()
+    meta_path = BASE_DIR / "pokeapi_meta.json"
+    meta_by_dex = load_metadata(meta_path)
+    if not meta_by_dex:
+        try:
+            print(f"Téléchargement des métadonnées PokéAPI FR/EN -> {meta_path} ...")
+            fetch_and_cache_metadata(meta_path)
+            meta_by_dex = load_metadata(meta_path)
+        except Exception as exc:
+            print(f"Avertissement: impossible de récupérer PokéAPI ({exc}), poursuite sans métadonnées FR.")
+            meta_by_dex = {}
     entries: list[dict[str, Any]] = []
     for dex_str in sorted(tracker.keys()):
         node = tracker[dex_str]

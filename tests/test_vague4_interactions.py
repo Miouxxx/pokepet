@@ -16,7 +16,15 @@ from pokepet.interactions import (
     step_throw_body,
 )
 from pokepet.physics import MonitorInfo, PerimeterTrack, PokemonPet
+from pokepet.platform.linux.render import _CAIRO_AVAILABLE
+from pokepet.platform.windows.render import WindowsSpritePack
 from pokepet.render import SpritePack
+
+
+def _make_sprite_pack(entry: dict, sprite_dir):
+    if _CAIRO_AVAILABLE:
+        return SpritePack(entry, sprite_dir)
+    return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: im)
 
 
 class TestVague4Interactions(unittest.TestCase):
@@ -55,14 +63,14 @@ class TestVague4Interactions(unittest.TestCase):
         self.assertGreaterEqual(len(corners), 4)
 
         pika = self.idx.resolve("pikachu")
-        pet = PokemonPet(SpritePack(pika, self.idx.sprite_dir(pika)), s=corners[0], scale=2.0)
+        pet = PokemonPet(_make_sprite_pack(pika, self.idx.sprite_dir(pika)), s=corners[0], scale=2.0)
         pet.corner_guardian = True
         pet.update(0.05, track.total_length, closed=True)
         self.assertIn(pet.state, (PokemonPet.STATE_SLEEP_ENTER, PokemonPet.STATE_SLEEP, PokemonPet.STATE_IDLE))
 
     def test_caress_joy_peek_and_cursor_fade(self) -> None:
         pika = self.idx.resolve("pikachu")
-        pet = PokemonPet(SpritePack(pika, self.idx.sprite_dir(pika)), s=100.0, scale=2.0)
+        pet = PokemonPet(_make_sprite_pack(pika, self.idx.sprite_dir(pika)), s=100.0, scale=2.0)
         pet.trigger_joy()
         self.assertGreaterEqual(len(pet.heart_particles), 5)
         self.assertEqual(pet.emotion_bubble.kind, "heart")

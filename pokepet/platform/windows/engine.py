@@ -251,6 +251,7 @@ class WindowsPokepetOverlay:
         self.cursor_tracker: CursorTracker = CursorTracker(poll_interval_s=0.10)
         self.interactive_mode: str | None = None
         self._interactive_until: float = 0.0
+        self._interactive_timer: Any = None
         self._grabbed_pet: PokemonPet | None = None
         self._grab_last_pos: tuple[float, float, float] | None = None
         self._fullscreen_hidden: bool = False
@@ -320,6 +321,7 @@ class WindowsPokepetOverlay:
         self._tick_timer: Any = None
         self._shuffle_timer: Any = None
         self._hotplug_timer: Any = None
+        self._connected_screen_ids: set[int] = set()
         self._closing: bool = False
 
         if self._app is not None and ensure_pyside6_loaded():
@@ -670,16 +672,52 @@ class WindowsPokepetOverlay:
 
     def enter_interactive_mode(self, mode: str, duration_s: float = 5.0) -> None:
         """Temporarily remove WS_EX_TRANSPARENT for 5s pet/grab interaction, then restore click-through (#18/#19)."""
+        dur = max(1.0, min(10.0, float(duration_s)))
         self.interactive_mode = mode
-        self._interactive_until = time.monotonic() + max(1.0, min(10.0, float(duration_s)))
+        self._interactive_until = time.monotonic() + dur
         self._grabbed_pet = None
         self._grab_last_pos = None
-        bboxes = [bbox for _k, bbox, _d in self._compute_all_pet_entries()]
-        for win in self.windows:
-            win.set_interactive_hitboxes(bboxes)
-        LOG.info("Mode interactif Windows temporaire (%s, %.1f s).", mode, duration_s)
+        if self._interactive_timer is not None:
+            try:
+                self._interactive_timer.stop()
+            except Exception:
+                pass
+            self._interactive_timer = None
+        try:
+            bboxes = [bbox for _k, bbox, _d in self._compute_all_pet_entries()]
+            for win in self.windows:
+                win.set_interactive_hitboxes(bboxes)
+        except Exception:
+            self._end_interactive_mode()
+            raise
+        if ensure_pyside6_loaded() and self._app is not None:
+            from PySide6.QtCore import QTimer  # type: ignore[import-not-found]
+
+            t = QTimer()
+            t.setSingleShot(True)
+            t.timeout.connect(self._on_interactive_timeout)
+            t.start(int(round(dur * 1000.0)) + 50)
+            self._interactive_timer = t
+        LOG.info("Mode interactif Windows temporaire (%s, %.1f s).", mode, dur)
+
+    def _on_interactive_timeout(self) -> None:
+        if self.interactive_mode is None:
+            return
+        if self._grabbed_pet is None:
+            self._end_interactive_mode()
+        elif time.monotonic() >= self._interactive_until + 5.0:
+            # Safety cap: always restore click-through even if mouse release was missed
+            self._end_interactive_mode()
+        elif self._interactive_timer is not None:
+            self._interactive_timer.start(1000)
 
     def _end_interactive_mode(self) -> None:
+        if self._interactive_timer is not None:
+            try:
+                self._interactive_timer.stop()
+            except Exception:
+                pass
+            self._interactive_timer = None
         if self.interactive_mode is None and self._grabbed_pet is None:
             return
         self.interactive_mode = None
@@ -689,7 +727,10 @@ class WindowsPokepetOverlay:
             self._grabbed_pet = None
         self._grab_last_pos = None
         for win in self.windows:
-            win.apply_click_through()
+            try:
+                win.apply_click_through()
+            except Exception:
+                pass
 
     def _find_pet_at(self, gx: float, gy: float) -> PokemonPet | None:
         best: PokemonPet | None = None
@@ -703,49 +744,57 @@ class WindowsPokepetOverlay:
         return best
 
     def on_interactive_press(self, gx: float, gy: float) -> None:
-        pet = self._find_pet_at(gx, gy) or (self.pets[0] if self.pets else None)
-        if pet is None:
+        try:
+            pet = self._find_pet_at(gx, gy) or (self.pets[0] if self.pets else None)
+            if pet is None:
+                self._end_interactive_mode()
+                return
+            if self.interactive_mode == "pet":
+                pet.trigger_joy()
+                pet.friendship_points = min(255, pet.friendship_points + 3)
+                if self.db is not None:
+                    try:
+                        self.db.update_friendship(dedup_key_str(pet.pack.entry), add_points=3)
+                    except Exception:
+                        pass
+                self._end_interactive_mode()
+                self._queue_draw_all(force_full=True)
+            elif self.interactive_mode == "grab":
+                pet.grabbed = True
+                pet.free_body = None
+                pet.throw_body = ThrowBody(gx=gx, gy=gy, vx=0.0, vy=0.0)
+                pet.show_emotion("exclaim", duration=0.8)
+                self._grabbed_pet = pet
+                self._grab_last_pos = (gx, gy, time.monotonic())
+                self._queue_draw_all(force_full=True)
+        except Exception:
             self._end_interactive_mode()
-            return
-        if self.interactive_mode == "pet":
-            pet.trigger_joy()
-            pet.friendship_points = min(255, pet.friendship_points + 3)
-            if self.db is not None:
-                try:
-                    self.db.update_friendship(dedup_key_str(pet.pack.entry), add_points=3)
-                except Exception:
-                    pass
-            self._end_interactive_mode()
-            self._queue_draw_all(force_full=True)
-        elif self.interactive_mode == "grab":
-            pet.grabbed = True
-            pet.free_body = None
-            pet.throw_body = ThrowBody(gx=gx, gy=gy, vx=0.0, vy=0.0)
-            pet.show_emotion("exclaim", duration=0.8)
-            self._grabbed_pet = pet
-            self._grab_last_pos = (gx, gy, time.monotonic())
-            self._queue_draw_all(force_full=True)
 
     def on_interactive_motion(self, gx: float, gy: float) -> None:
-        if self._grabbed_pet is None or self._grabbed_pet.throw_body is None:
-            return
-        now = time.monotonic()
-        if self._grab_last_pos is not None:
-            lx, ly, lt = self._grab_last_pos
-            dt = max(0.01, now - lt)
-            self._grabbed_pet.throw_body.vx = max(-1100.0, min(1100.0, (gx - lx) / dt))
-            self._grabbed_pet.throw_body.vy = max(-1100.0, min(1100.0, (gy - ly) / dt))
-        self._grabbed_pet.throw_body.gx = gx
-        self._grabbed_pet.throw_body.gy = gy
-        self._grab_last_pos = (gx, gy, now)
-
-    def on_interactive_release(self, gx: float, gy: float) -> None:
-        if self._grabbed_pet is not None and self._grabbed_pet.throw_body is not None:
+        try:
+            if self._grabbed_pet is None or self._grabbed_pet.throw_body is None:
+                return
+            now = time.monotonic()
+            if self._grab_last_pos is not None:
+                lx, ly, lt = self._grab_last_pos
+                dt = max(0.01, now - lt)
+                self._grabbed_pet.throw_body.vx = max(-1100.0, min(1100.0, (gx - lx) / dt))
+                self._grabbed_pet.throw_body.vy = max(-1100.0, min(1100.0, (gy - ly) / dt))
             self._grabbed_pet.throw_body.gx = gx
             self._grabbed_pet.throw_body.gy = gy
-            self._grabbed_pet.grabbed = False
-            self._grabbed_pet = None
-        self._end_interactive_mode()
+            self._grab_last_pos = (gx, gy, now)
+        except Exception:
+            self._end_interactive_mode()
+
+    def on_interactive_release(self, gx: float, gy: float) -> None:
+        try:
+            if self._grabbed_pet is not None and self._grabbed_pet.throw_body is not None:
+                self._grabbed_pet.throw_body.gx = gx
+                self._grabbed_pet.throw_body.gy = gy
+                self._grabbed_pet.grabbed = False
+                self._grabbed_pet = None
+        finally:
+            self._end_interactive_mode()
 
     def trigger_caress_all(self) -> None:
         for p in self.pets:
@@ -996,14 +1045,21 @@ class WindowsPokepetOverlay:
     def _connect_screen_dpi_signals(self) -> None:
         if self._app is None or not hasattr(self._app, "screens"):
             return
+        live_ids: set[int] = set()
         for scr in self._app.screens():
-            for sig_name in ("geometryChanged", "logicalDotsPerInchChanged"):
+            sid = id(scr)
+            live_ids.add(sid)
+            if sid in self._connected_screen_ids:
+                continue
+            self._connected_screen_ids.add(sid)
+            for sig_name in ("geometryChanged", "logicalDotsPerInchChanged", "physicalDotsPerInchChanged"):
                 sig = getattr(scr, sig_name, None)
                 if sig is not None:
                     try:
                         sig.connect(self._on_screens_changed)
                     except Exception:
                         pass
+        self._connected_screen_ids &= live_ids
 
     def _on_screens_changed(self, *_args: Any) -> None:
         if self._closing:
@@ -1029,6 +1085,8 @@ class WindowsPokepetOverlay:
     def _destroy_windows(self) -> None:
         for win in self.windows:
             try:
+                if hasattr(win, "hide"):
+                    win.hide()
                 win.close()
                 if hasattr(win, "deleteLater"):
                     win.deleteLater()
@@ -2012,6 +2070,11 @@ class WindowsPokepetOverlay:
         if self._check_link_crossing(now):
             self._queue_draw_all(force_full=True)
 
+        # Guarantee interactive pet/grab click-through restoration even when paused
+        if self.interactive_mode is not None:
+            if (now >= self._interactive_until and self._grabbed_pet is None) or now >= self._interactive_until + 5.0:
+                self._end_interactive_mode()
+
         if self.paused or self.track.total_length <= 1.0 or not self.windows:
             if self._labels_were_active and now >= self.labels_until:
                 self._labels_were_active = False
@@ -2651,7 +2714,14 @@ class WindowsPokepetOverlay:
                 "perimeter_length": int(round(self.track.total_length)),
                 "total_width": int(round(sum(m.width for m in self.track.monitors))),
                 "monitors": [
-                    {"name": m.name, "x": m.x, "y": m.y, "width": m.width, "height": m.height}
+                    {
+                        "name": m.name,
+                        "x": m.x,
+                        "y": m.y,
+                        "width": m.width,
+                        "height": m.height,
+                        "scale": m.hypr_scale,
+                    }
                     for m in self.track.monitors
                 ],
                 "pets": pets_status,
@@ -2716,6 +2786,7 @@ class WindowsPokepetOverlay:
         if self._closing:
             return
         self._closing = True
+        self._end_interactive_mode()
         self._save_state()
         self._cancel_shuffle_timer()
         self._cancel_team_rotation()

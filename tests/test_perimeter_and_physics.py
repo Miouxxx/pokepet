@@ -61,16 +61,19 @@ class TestPerimeterAndPhysics(unittest.TestCase):
         self.assertEqual((p_top.edge, p_top.rotation_deg), (EDGE_TOP, 180))
         self.assertEqual((p_left.edge, p_left.rotation_deg), (EDGE_LEFT, 90))
 
+        from pokepet.platform.linux.render import _CAIRO_AVAILABLE
+
         expected = {
             EDGE_BOTTOM: ((1.0, 0.0), (0.0, -1.0)),
             EDGE_RIGHT: ((0.0, -1.0), (-1.0, 0.0)),
             EDGE_TOP: ((-1.0, 0.0), (0.0, 1.0)),
             EDGE_LEFT: ((0.0, 1.0), (1.0, 0.0)),
         }
-        for edge, (exp_fwd, exp_in) in expected.items():
-            mat = cairo_edge_matrix(edge, 100.0, 200.0)
-            self.assertEqual(mat.transform_distance(1.0, 0.0), exp_fwd)
-            self.assertEqual(mat.transform_distance(0.0, -1.0), exp_in)
+        if _CAIRO_AVAILABLE:
+            for edge, (exp_fwd, exp_in) in expected.items():
+                mat = cairo_edge_matrix(edge, 100.0, 200.0)
+                self.assertEqual(mat.transform_distance(1.0, 0.0), exp_fwd)
+                self.assertEqual(mat.transform_distance(0.0, -1.0), exp_in)
 
         # Ceiling straddle across x=1920 visible on both monitors simultaneously
         gx0, gy0, gx1, gy1 = pet_global_bbox(p_top, fw=40, fh=40, feet_offset=12.0, scale=2.0)

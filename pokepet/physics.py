@@ -447,7 +447,7 @@ def measure_monospace_bold_text(text: str, font_size: float) -> tuple[float, flo
         h = float(ext.height) if float(ext.height) > 0.0 else fsize * 0.85
         result = (w, h, float(ext.x_bearing), float(ext.y_bearing))
     except Exception:
-        result = (max(1.0, len(text) * fsize * 0.68), fsize * 0.95, 0.0, -fsize * 0.80)
+        result = (max(1.0, len(text) * fsize * 0.68), fsize * 0.85, 0.0, -fsize * 0.80)
 
     if len(_TEXT_EXTENTS_CACHE) >= 512:
         _TEXT_EXTENTS_CACHE.clear()

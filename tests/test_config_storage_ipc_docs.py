@@ -230,6 +230,7 @@ class TestConfigStorageIpcDocs(unittest.TestCase):
             finally:
                 db.close()
 
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "AF_UNIX socket IPC is Linux-only (Windows uses TCP loopback)")
     def test_unix_socket_json_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sp = Path(tmp) / "test.sock"

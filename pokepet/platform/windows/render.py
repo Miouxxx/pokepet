@@ -36,6 +36,7 @@ from .system import (
     PBT_APMSUSPEND,
     WM_POWERBROADCAST,
     apply_overlay_window_flags,
+    qt_window_geometry_for_monitor,
     set_window_stealth_affinity,
 )
 
@@ -620,10 +621,11 @@ def _create_overlay_window_class() -> type[Any]:
             super().__init__(None)
             self.engine = engine
             self.monitor = monitor
-            self.surface_width: int = max(1, int(monitor.width))
-            self.surface_height: int = max(1, int(monitor.height))
-            self.coord_scale_x: float = 1.0
-            self.coord_scale_y: float = 1.0
+            _qx, _qy, qw, qh = qt_window_geometry_for_monitor(monitor)
+            self.surface_width: int = max(1, int(qw))
+            self.surface_height: int = max(1, int(qh))
+            self.coord_scale_x: float = self.surface_width / float(max(1, int(monitor.width)))
+            self.coord_scale_y: float = self.surface_height / float(max(1, int(monitor.height)))
             self._last_pet_rects: dict[int, tuple[int, int, int, int]] = {}
             self._debug_dirty_rects: list[tuple[int, int, int, int]] = []
             self.redraw_area_calls: int = 0
@@ -634,6 +636,10 @@ def _create_overlay_window_class() -> type[Any]:
             self._win32_stealth_excluded: bool = False
 
             self._setup_window()
+
+        def _target_qt_geometry(self) -> Any:
+            qx, qy, qw, qh = qt_window_geometry_for_monitor(self.monitor)
+            return QRect(qx, qy, qw, qh)
 
         def _setup_window(self) -> None:
             self.setWindowTitle(f"pokepet-{self.monitor.name}")
@@ -654,7 +660,7 @@ def _create_overlay_window_class() -> type[Any]:
             self.setAttribute(getattr(wa, "WA_ShowWithoutActivating"), True)
             self.setAutoFillBackground(False)
 
-            self.setGeometry(self.monitor.x, self.monitor.y, self.monitor.width, self.monitor.height)
+            self.setGeometry(self._target_qt_geometry())
             self.setMouseTracking(True)
 
         def _hwnd(self) -> int:
@@ -715,7 +721,7 @@ def _create_overlay_window_class() -> type[Any]:
 
         def showEvent(self, event: Any) -> None:
             super().showEvent(event)
-            target_geo = QRect(self.monitor.x, self.monitor.y, self.monitor.width, self.monitor.height)
+            target_geo = self._target_qt_geometry()
             if self.geometry() != target_geo:
                 self.setGeometry(target_geo)
             self._sync_win32_flags()
@@ -729,6 +735,7 @@ def _create_overlay_window_class() -> type[Any]:
                 self.surface_height = h
                 self.coord_scale_x = self.surface_width / float(max(1, self.monitor.width))
                 self.coord_scale_y = self.surface_height / float(max(1, self.monitor.height))
+                self._last_pet_rects.clear()
                 self.update()
 
         def nativeEvent(self, event_type: Any, message: Any) -> tuple[bool, int]:
@@ -1222,8 +1229,8 @@ def _create_overlay_window_class() -> type[Any]:
                     continue
                 dx, dy = rotate_local_to_global(float(pet.facing) * 34.0, -18.0, pose.edge)
                 in_dx, in_dy = rotate_local_to_global(0.0, -18.0, pose.edge)
-                p.drawLine(QPointF(ax + in_dx, ay + in_dy), QPointF(ax + dx, ay + dy))
-                p.drawEllipse(QPointF(ax + dx, ay + dy), 3.5, 3.5)
+                p.drawLine(QPointF(ax + in_dx * sx, ay + in_dy * sy), QPointF(ax + dx * sx, ay + dy * sy))
+                p.drawEllipse(QPointF(ax + dx * sx, ay + dy * sy), 3.5 * sx, 3.5 * sy)
             p.restore()
 
         def _draw_tinted_pixmap(
@@ -1292,6 +1299,9 @@ def _create_overlay_window_class() -> type[Any]:
                 if dpr <= 0.0:
                     dpr = 1.0
                 has_coord_scale = abs(self.coord_scale_x - 1.0) > 1e-4 or abs(self.coord_scale_y - 1.0) > 1e-4
+                # Net physical scale factor after applying coord_scale inside QPainter:
+                # when world coords are physical pixels (coord_scale = 1/dpr), eff_dpr == 1.0 -> exact 1:1 pixel art.
+                eff_dpr = max(1.0, round(self.coord_scale_x * dpr, 2))
                 show_labels = time.monotonic() < getattr(self.engine, "labels_until", 0.0)
                 tint_rgb = getattr(self.engine, "tint_rgb", None)
                 pixmap_cache: ScaledPixmapCache | None = getattr(self.engine, "scaled_cache", None)
@@ -1334,8 +1344,8 @@ def _create_overlay_window_class() -> type[Any]:
                     if not paint_region.intersects(QRect(lx0, ly0, lw, lh)):
                         continue
 
-                    local_ax = round((pose.x - self.monitor.x) * self.coord_scale_x)
-                    local_ay = round((pose.y - self.monitor.y) * self.coord_scale_y)
+                    local_ax = round((pose.x - self.monitor.x) * self.coord_scale_x * dpr) / dpr
+                    local_ay = round((pose.y - self.monitor.y) * self.coord_scale_y * dpr) / dpr
                     alpha = pet.effective_alpha(getattr(self.engine, "opacity", 1.0))
 
                     anim = pet.current_anim
@@ -1373,7 +1383,7 @@ def _create_overlay_window_class() -> type[Any]:
                         p.translate(draw_lx, draw_ly)
                         p.setOpacity(alpha)
                         if pixmap_cache is not None:
-                            p.drawPixmap(0, 0, pixmap_cache.get_scaled(sh_pm, pet_scale, dpr=dpr))
+                            p.drawPixmap(0, 0, pixmap_cache.get_scaled(sh_pm, pet_scale, dpr=eff_dpr))
                         else:
                             p.scale(pet_scale, pet_scale)
                             p.drawPixmap(0, 0, sh_pm)
@@ -1400,7 +1410,7 @@ def _create_overlay_window_class() -> type[Any]:
                             and abs(pet.proc_scale_x - 1.0) <= 1e-4
                             and abs(pet.proc_scale_y - 1.0) <= 1e-4
                         ):
-                            scaled_pm = pixmap_cache.get_scaled(pixmap, pet_scale, dpr=dpr)
+                            scaled_pm = pixmap_cache.get_scaled(pixmap, pet_scale, dpr=eff_dpr)
                             if tint_rgb is not None:
                                 self._draw_tinted_pixmap(p, scaled_pm, tint_rgb, alpha)
                             else:
@@ -1460,41 +1470,48 @@ def _create_overlay_window_class() -> type[Any]:
                         self._draw_label(p, pet, pose, fh, pet_scale, bounds_rect=owner_bounds)
 
                 # Standalone recall beams (#11)
-                for rfx in getattr(self.engine, "recall_fxs", []):
-                    lx = round((rfx.gx - self.monitor.x) * self.coord_scale_x)
-                    ly = round((rfx.gy - self.monitor.y) * self.coord_scale_y)
+                for rfx in recall_fxs:
+                    lx = round((rfx.gx - self.monitor.x) * self.coord_scale_x * dpr) / dpr
+                    ly = round((rfx.gy - self.monitor.y) * self.coord_scale_y * dpr) / dpr
                     if -120 <= lx <= self.surface_width + 120 and -120 <= ly <= self.surface_height + 120:
                         p.save()
                         p.translate(float(lx), float(ly))
+                        if has_coord_scale:
+                            p.scale(self.coord_scale_x, self.coord_scale_y)
                         p.rotate(float(EDGE_ROTATION_DEG.get(rfx.edge, 0)))
                         self._draw_pokeball_fx(p, rfx, scale)
                         p.restore()
 
                 # Falling pixel-art berries (#42)
-                for berry in getattr(self.engine, "berries", []):
-                    bx = round((berry.gx - self.monitor.x) * self.coord_scale_x)
-                    by = round((berry.gy - self.monitor.y) * self.coord_scale_y)
+                for berry in berries:
+                    bx = round((berry.gx - self.monitor.x) * self.coord_scale_x * dpr) / dpr
+                    by = round((berry.gy - self.monitor.y) * self.coord_scale_y * dpr) / dpr
                     if -40 <= bx <= self.surface_width + 40 and -40 <= by <= self.surface_height + 40:
                         p.save()
+                        p.translate(float(bx), float(by))
+                        if has_coord_scale:
+                            p.scale(self.coord_scale_x, self.coord_scale_y)
                         p.setPen(no_pen)
                         rad = max(4.0, 4.2 * scale)
                         r, g, b = berry.color
                         p.setBrush(QBrush(_qcolor_rgba(0.12, 0.10, 0.14, 0.88)))
-                        p.drawEllipse(QPointF(bx, by - rad), rad + 1.5, rad + 1.5)
+                        p.drawEllipse(QPointF(0.0, -rad), rad + 1.5, rad + 1.5)
                         p.setBrush(QBrush(_qcolor_rgba(r, g, b, 0.96)))
-                        p.drawEllipse(QPointF(bx, by - rad), rad, rad)
-                        self._fill_rect(p, bx - 2, by - rad * 2.2, 5, 3, _qcolor_rgba(0.24, 0.80, 0.30, 0.96))
+                        p.drawEllipse(QPointF(0.0, -rad), rad, rad)
+                        self._fill_rect(p, -2.0, -rad * 2.2, 5.0, 3.0, _qcolor_rgba(0.24, 0.80, 0.30, 0.96))
                         p.restore()
 
                 # Trembling Pokémon Eggs (#43)
-                for egg in getattr(self.engine, "eggs", []):
-                    ex = round((egg.gx - self.monitor.x) * self.coord_scale_x)
-                    ey = round((egg.gy - self.monitor.y) * self.coord_scale_y)
+                for egg in eggs:
+                    ex = round((egg.gx - self.monitor.x) * self.coord_scale_x * dpr) / dpr
+                    ey = round((egg.gy - self.monitor.y) * self.coord_scale_y * dpr) / dpr
                     if -50 <= ex <= self.surface_width + 50 and -50 <= ey <= self.surface_height + 50:
                         p.save()
                         p.setPen(no_pen)
                         wob = math.degrees(math.sin(egg.wobble_phase) * (0.06 + egg.progress * 0.24))
-                        p.translate(ex, ey)
+                        p.translate(float(ex), float(ey))
+                        if has_coord_scale:
+                            p.scale(self.coord_scale_x, self.coord_scale_y)
                         p.rotate(wob)
                         ew, eh = 9.0 * scale, 11.5 * scale
                         p.setBrush(QBrush(_qcolor_rgba(0.14, 0.12, 0.16, 0.92)))
@@ -1507,17 +1524,19 @@ def _create_overlay_window_class() -> type[Any]:
                         p.restore()
 
                 # Active Wild Capture Poké Ball shake (#37)
-                cap = getattr(self.engine, "capture_attempt", None)
                 if cap is not None:
-                    cx = round((cap.gx - self.monitor.x) * self.coord_scale_x)
-                    cy = round((cap.gy - self.monitor.y) * self.coord_scale_y)
+                    cx = round((cap.gx - self.monitor.x) * self.coord_scale_x * dpr) / dpr
+                    cy = round((cap.gy - self.monitor.y) * self.coord_scale_y * dpr) / dpr
                     if -60 <= cx <= self.surface_width + 60 and -60 <= cy <= self.surface_height + 60:
                         prog = cap.age / max(0.01, cap.duration)
                         shake = math.degrees(math.sin(prog * math.tau * 3.0) * 0.35) if 0.2 <= prog <= 0.85 else 0.0
                         rad = max(5.0, 5.5 * scale)
                         p.save()
                         p.setPen(no_pen)
-                        p.translate(cx, cy - rad)
+                        p.translate(float(cx), float(cy))
+                        if has_coord_scale:
+                            p.scale(self.coord_scale_x, self.coord_scale_y)
+                        p.translate(0.0, -rad)
                         p.rotate(shake)
                         rect = QRectF(-rad, -rad, rad * 2.0, rad * 2.0)
                         p.setBrush(QBrush(_qcolor_rgba(0.92, 0.16, 0.18, 0.98)))

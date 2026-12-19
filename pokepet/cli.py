@@ -334,17 +334,23 @@ def spawn_daemon(
         "stdin": subprocess.DEVNULL,
         "stdout": log_file,
         "stderr": log_file,
+        "close_fds": True,
     }
     if sys.platform == "win32":
-        popen_kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        )
+        is_gui_py = Path(python_exe).name.lower() == "pythonw.exe"
+        base_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        if is_gui_py:
+            base_flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        else:
+            base_flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        try:
+            proc = subprocess.Popen(cmd, creationflags=base_flags | breakaway, **popen_kwargs)
+        except OSError:
+            proc = subprocess.Popen(cmd, creationflags=base_flags, **popen_kwargs)
     else:
         popen_kwargs["start_new_session"] = True
-        popen_kwargs["close_fds"] = True
-    proc = subprocess.Popen(cmd, **popen_kwargs)
+        proc = subprocess.Popen(cmd, **popen_kwargs)
     log_file.close()
 
     deadline = time.monotonic() + 3.0
@@ -746,8 +752,13 @@ def cmd_status(_args: argparse.Namespace) -> int:
         f"shuffle={format_shuffle(shuf_mins)}{mon_summary}{ff_txt}{rs_txt}{snd_txt}{win_txt}{dbg_txt}{pause_txt})"
     )
     if monitors:
+        def _fmt_mon(m: dict[str, Any]) -> str:
+            sc = m.get("scale")
+            dpi_txt = f", {int(round(float(sc) * 100))}%" if sc is not None and abs(float(sc) - 1.0) > 1e-3 else ""
+            return f"{m['name']} ({m['width']}x{m['height']}@{m['x']},{m['y']}{dpi_txt})"
+
         segs = " | ".join(
-            f"{m['name']} ({m['width']}x{m['height']}@{m['x']},{m['y']})"
+            _fmt_mon(m)
             for m in monitors
             if isinstance(m, dict)
         )

@@ -8,7 +8,10 @@ import gc
 import unittest
 from pathlib import Path
 
-import cairo
+try:
+    import cairo
+except ImportError:
+    cairo = None  # type: ignore[assignment]
 
 from pokepet.index import PokemonIndex
 from pokepet.physics import (
@@ -35,6 +38,7 @@ class FakeDrawingArea:
         self.full_calls += 1
 
 
+@unittest.skipUnless(cairo is not None, "Cairo/GTK3 tests run on Linux")
 class TestVague2VisualsAndPerf(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

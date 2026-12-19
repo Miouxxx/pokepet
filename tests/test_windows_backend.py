@@ -17,12 +17,14 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from pokepet.cli import TOGGLE_SPECS
 from pokepet.cli import main as cli_main
 from pokepet.config import PokepetConfig
 from pokepet.index import PokemonIndex
 from pokepet.ipc import send_ipc_tcp
-from pokepet.physics import MonitorInfo, compute_pet_global_bbox
+from pokepet.physics import MonitorInfo, PerimeterTrack, compute_pet_global_bbox
 from pokepet.platform import clear_backend_cache
+from pokepet.platform.linux.engine import parse_args as linux_parse_args
 from pokepet.platform.windows.engine import WindowsPokepetOverlay
 from pokepet.platform.windows.menu import filter_menu_items
 from pokepet.platform.windows.render import (
@@ -59,6 +61,7 @@ from pokepet.platform.windows.system import (
     filter_win32_windows,
     monitors_from_qt_screens,
     parse_system_power_status,
+    qt_window_geometry_for_monitor,
     set_window_click_through,
     set_window_stealth_affinity,
 )
@@ -278,7 +281,7 @@ class TestWindowsBackend(unittest.TestCase):
         self.assertEqual(new_map4, {})
         self.assertEqual(dirty_gone, [(110, 200, 80, 80)])
 
-        # Qt screen conversion helper
+        # Qt screen conversion helper: maps logical QScreen rects to contiguous physical coords
         fake_screens = [
             SimpleNamespace(
                 name=lambda: "\\\\.\\DISPLAY1",
@@ -293,8 +296,153 @@ class TestWindowsBackend(unittest.TestCase):
         ]
         qt_mons = monitors_from_qt_screens(fake_screens)
         self.assertEqual(len(qt_mons), 2)
-        self.assertEqual(qt_mons[1].width, 2560)
+        self.assertEqual((qt_mons[1].x, qt_mons[1].y, qt_mons[1].width, qt_mons[1].height), (1920, 0, 3840, 2160))
         self.assertEqual(qt_mons[1].hypr_scale, 1.5)
+        self.assertEqual(qt_window_geometry_for_monitor(qt_mons[1]), (1920, 0, 2560, 1440))
+
+    def test_multi_monitor_mixed_dpi_negative_origins_unified_perimeter_and_cursor(self) -> None:
+        """Adjacent mixed-DPI monitors (125% left at negative X + 100% right) must form ONE seamless perimeter."""
+        scr_left = SimpleNamespace(
+            name=lambda: "NE153WUM-NY1",
+            devicePixelRatio=lambda: 1.25,
+            geometry=lambda: SimpleNamespace(x=lambda: -1920, y=lambda: 0, width=lambda: 1536, height=lambda: 960),
+        )
+        scr_right = SimpleNamespace(
+            name=lambda: "24E6CA",
+            devicePixelRatio=lambda: 1.0,
+            geometry=lambda: SimpleNamespace(x=lambda: 0, y=lambda: 0, width=lambda: 1920, height=lambda: 1080),
+        )
+        win32_mons = [
+            MonitorInfo(name="DISPLAY1", x=-1920, y=0, width=1920, height=1200),
+            MonitorInfo(name="DISPLAY2", x=0, y=0, width=1920, height=1080),
+        ]
+        mons = monitors_from_qt_screens([scr_right, scr_left], win32_monitors=win32_mons)
+        track = PerimeterTrack(mons, floor_only=False)
+
+        # Must cover BOTH screens (1920 + 120 + 1920 + 1080 + 3840 + 1200 = 10080), never 6000!
+        self.assertEqual(len(track.monitors), 2)
+        self.assertAlmostEqual(track.total_length, 10080.0, places=2)
+        # No internal wall along x == 0 from y=0..1080 (only the 120px outer step y=1200..1080)
+        for seg in track.segments:
+            if seg.x0 == 0.0 and seg.x1 == 0.0:
+                self.assertAlmostEqual(seg.length, 120.0, places=2)
+        # Top edge must run continuously across both monitors from x=1920 to x=-1920
+        top_segs = [s for s in track.segments if s.edge == "TOP"]
+        self.assertEqual(len(top_segs), 1)
+        self.assertEqual((top_segs[0].x0, top_segs[0].x1), (1920.0, -1920.0))
+
+        # Qt overlay window geometry covers 100% of QScreen logical geometry while world coords are physical
+        mon_left = next(m for m in mons if m.name == "NE153WUM-NY1")
+        self.assertEqual(qt_window_geometry_for_monitor(mon_left), (-1920, 0, 1536, 960))
+        # Negative-Y monitor stacked above primary at 150% DPI
+        scr_top = SimpleNamespace(
+            name=lambda: "TOP-4K",
+            devicePixelRatio=lambda: 1.5,
+            geometry=lambda: SimpleNamespace(x=lambda: 0, y=lambda: -2160, width=lambda: 2560, height=lambda: 1440),
+        )
+        mons_vert = monitors_from_qt_screens([scr_top, scr_right])
+        track_vert = PerimeterTrack(mons_vert, floor_only=False)
+        # Union of [0..3840]x[-2160..0] and [0..1920]x[0..1080]: perimeter = 2*(3840 + 3240) = 14160
+        self.assertAlmostEqual(track_vert.total_length, 14160.0, places=2)
+
+        # Win32 GetCursorPos returns physical virtual-desktop coordinates directly matching MonitorInfo
+        class _CursorUser32:
+            def GetCursorPos(self, pt_ref: object) -> int:
+                pt = pt_ref._obj  # type: ignore[attr-defined]
+                pt.x = -628
+                pt.y = 74
+                return 1
+
+        be = WindowsSystemBackend()
+        with patch("pokepet.platform.windows.system._get_win32_dll", return_value=_CursorUser32()):
+            pos = be.query_cursor_pos()
+        self.assertEqual(pos, (-628.0, 74.0))
+        # Cursor (-628, 74) falls strictly inside NE153WUM-NY1 [-1920..0, 0..1200]
+        self.assertTrue(mon_left.x <= pos[0] <= mon_left.x + mon_left.width)
+        self.assertTrue(mon_left.y <= pos[1] <= mon_left.y + mon_left.height)
+
+    def test_windows_all_19_cli_toggles_and_paused_interactive_timeout_parity(self) -> None:
+        """All 19 CLI --[no-]* flags and paused pet/grab click-through timeout must match Linux behavior."""
+        idx = PokemonIndex()
+        pikachu = idx.resolve("pikachu")
+        assert pikachu is not None
+
+        # Verify all 19 CLI toggles parse cleanly and propagate into WindowsPokepetOverlay + status IPC
+        cfg = PokepetConfig()
+        cli_flags = [flag for _k, flag, _a, _h in TOGGLE_SPECS]
+        parsed_on = linux_parse_args(cli_flags, cfg=cfg)
+        cli_no_flags = ["--no-" + flag[2:] for _k, flag, _a, _h in TOGGLE_SPECS]
+        parsed_off = linux_parse_args(cli_no_flags, cfg=cfg)
+        for key, _flag, _aliases, _help in TOGGLE_SPECS:
+            dest = "windows" if key == "walk_on_windows" else key
+            self.assertTrue(getattr(parsed_on, dest), key)
+            self.assertFalse(getattr(parsed_off, dest), key)
+
+        mons = [MonitorInfo(name="DISPLAY1", x=0, y=0, width=1920, height=1080)]
+        sys_be = _FakeWindowsSystem(mons)
+
+        def fake_pack_factory(entry: dict, sprite_dir: Path) -> WindowsSpritePack:
+            return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: SimpleNamespace(width=lambda: im.width, height=lambda: im.height))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ipc_file = Path(tmp) / "ipc.json"
+            pid_file = Path(tmp) / "pokepet.pid"
+            state_file = Path(tmp) / "last_state.json"
+            with (
+                patch("pokepet.platform.windows.engine.STATE_FILE", state_file),
+                patch("pokepet.platform.windows.engine.pid_path", return_value=pid_file),
+                patch("pokepet.ipc.ipc_info_path", return_value=ipc_file),
+            ):
+                overlay = WindowsPokepetOverlay(
+                    index=idx,
+                    initial_entries=[pikachu],
+                    scale=2.0,
+                    shuffle_minutes=2.0,
+                    shiny_rate=0.25,
+                    walk_on_windows=parsed_on.windows,
+                    screen_jumps=parsed_on.screen_jumps,
+                    free_flight=parsed_on.free_flight,
+                    real_scale=parsed_on.real_scale,
+                    shiny_sound=parsed_on.shiny_sound,
+                    shiny_notify=parsed_on.shiny_notify,
+                    shadows=parsed_on.shadows,
+                    pokeball_fx=parsed_on.pokeball_fx,
+                    type_particles=parsed_on.type_particles,
+                    mega_legendary_aura=parsed_on.mega_legendary_aura,
+                    music_dance=parsed_on.music_dance,
+                    cursor_reaction=parsed_on.cursor_reaction,
+                    cursor_fade=parsed_on.cursor_fade,
+                    auto_pause_fullscreen=parsed_on.auto_pause_fullscreen,
+                    night_tint=parsed_on.night_tint,
+                    day_night_cycle=parsed_on.day_night_cycle,
+                    evolution_enabled=parsed_on.evolution_enabled,
+                    wild_encounters=parsed_on.wild_encounters,
+                    falling_berries=parsed_on.falling_berries,
+                    config=PokepetConfig(shiny_sound=False, shiny_notify=False),
+                    db=None,
+                    qt_app=None,
+                    system_backend=sys_be,
+                    window_factory=_FakeOverlayWindow,
+                    pack_factory=fake_pack_factory,
+                )
+                try:
+                    st = send_ipc_tcp({"cmd": "status"}, info_path=ipc_file)
+                    assert st is not None and st["ok"]
+                    for key, _flag, _aliases, _help in TOGGLE_SPECS:
+                        self.assertTrue(st[key], f"Status missing or False for {key}")
+                    self.assertEqual(st["shiny_rate"], 0.25)
+                    self.assertEqual(st["monitors"][0]["scale"], 1.0)
+
+                    # Even when paused, expired interactive mode MUST restore click-through on tick
+                    overlay.set_paused(True)
+                    overlay.enter_interactive_mode("pet", duration_s=1.0)
+                    self.assertTrue(all(not w.click_through for w in overlay.windows))
+                    overlay._interactive_until = 0.0
+                    overlay._on_tick()
+                    self.assertIsNone(overlay.interactive_mode)
+                    self.assertTrue(all(w.click_through for w in overlay.windows))
+                finally:
+                    overlay.shutdown()
 
     def test_scaled_pixmap_cache_lru_and_shadow_conversion(self) -> None:
         calls = 0

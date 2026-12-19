@@ -353,28 +353,94 @@ def compute_cpu_pct_from_times(
     return max(0.0, min(100.0, (busy / float(d_total)) * 100.0))
 
 
-def monitors_from_qt_screens(screens: list[Any]) -> list[MonitorInfo]:
-    """Convert a list of QScreen (or compatible mock) objects into MonitorInfo list."""
+def qt_window_geometry_for_monitor(monitor: MonitorInfo) -> tuple[int, int, int, int]:
+    """Return the exact Qt logical (x, y, w, h) geometry to cover 100% of a monitor on Windows."""
+    scr = getattr(monitor, "gdk_monitor", None)
+    if scr is not None and hasattr(scr, "geometry"):
+        try:
+            g = scr.geometry()
+            gw, gh = int(g.width()), int(g.height())
+            if gw > 0 and gh > 0:
+                return (int(g.x()), int(g.y()), gw, gh)
+        except Exception:
+            pass
+    dpr = float(getattr(monitor, "hypr_scale", 1.0) or 1.0)
+    if dpr <= 0.0:
+        dpr = 1.0
+    lw = max(1, int(round(monitor.width / dpr)))
+    lh = max(1, int(round(monitor.height / dpr)))
+    return (int(monitor.x), int(monitor.y), lw, lh)
+
+
+def monitors_from_qt_screens(
+    screens: list[Any],
+    win32_monitors: list[MonitorInfo] | None = None,
+) -> list[MonitorInfo]:
+    """Convert QScreen objects into contiguous physical-coordinate MonitorInfo entries.
+
+    On Windows with Per-Monitor V2 DPI scaling, Qt's QScreen.geometry() anchors top-left origins
+    in virtual-desktop pixels while dividing (width, height) by devicePixelRatio, which leaves
+    virtual gaps between adjacent monitors of differing DPI (e.g. 125% next to 100%). Mapping
+    each screen to its physical virtual-desktop rect (matching EnumDisplayMonitors when available,
+    otherwise scaling width/height by dpr) guarantees a seamless unified PerimeterTrack and 1:1
+    alignment with Win32 GetCursorPos() and GetWindowRect(), while keeping the QScreen reference
+    in gdk_monitor so each overlay QWidget still uses QScreen.geometry() for full-monitor coverage.
+    """
     result: list[MonitorInfo] = []
+    remaining_w32: list[MonitorInfo] = list(win32_monitors or [])
+
     for idx, scr in enumerate(screens):
         try:
             geo = scr.geometry()
-            w = int(geo.width())
-            h = int(geo.height())
-            if w <= 0 or h <= 0:
+            gx = int(geo.x())
+            gy = int(geo.y())
+            lw = int(geo.width())
+            lh = int(geo.height())
+            if lw <= 0 or lh <= 0:
                 continue
             dpr = float(scr.devicePixelRatio()) if hasattr(scr, "devicePixelRatio") else 1.0
             if dpr <= 0.0:
                 dpr = 1.0
+            phys_x = gx
+            phys_y = gy
+            phys_w = max(1, int(round(lw * dpr)))
+            phys_h = max(1, int(round(lh * dpr)))
+
+            if remaining_w32:
+                matched_idx: int | None = None
+                # 1. Exact origin + physical size match (within 2px rounding tolerance)
+                for wi, wm in enumerate(remaining_w32):
+                    if (
+                        abs(wm.x - gx) <= 2
+                        and abs(wm.y - gy) <= 2
+                        and abs(wm.width - phys_w) <= 2
+                        and abs(wm.height - phys_h) <= 2
+                    ):
+                        matched_idx = wi
+                        break
+                # 2. Same physical dimensions, closest origin (handles exotic mixed-DPI primary offsets)
+                if matched_idx is None:
+                    same_size = [
+                        (abs(wm.x - gx) + abs(wm.y - gy), wi)
+                        for wi, wm in enumerate(remaining_w32)
+                        if abs(wm.width - phys_w) <= 2 and abs(wm.height - phys_h) <= 2
+                    ]
+                    if same_size:
+                        same_size.sort()
+                        matched_idx = same_size[0][1]
+                if matched_idx is not None:
+                    wm = remaining_w32.pop(matched_idx)
+                    phys_x, phys_y, phys_w, phys_h = wm.x, wm.y, wm.width, wm.height
+
             raw_name = str(scr.name() or "").strip() if hasattr(scr, "name") else ""
             name = raw_name or f"DISPLAY-{idx + 1}"
             result.append(
                 MonitorInfo(
                     name=name,
-                    x=int(geo.x()),
-                    y=int(geo.y()),
-                    width=w,
-                    height=h,
+                    x=phys_x,
+                    y=phys_y,
+                    width=phys_w,
+                    height=phys_h,
                     gdk_monitor=scr,
                     hypr_scale=dpr,
                     gdk_scale_factor=max(1, int(round(dpr))),
@@ -556,14 +622,15 @@ def query_win32_monitors(user32: Any | None = None) -> list[MonitorInfo]:
 
 
 def _query_qt_screens() -> list[MonitorInfo]:
-    """Query active QGuiApplication.screens() if PySide6 has an active application instance."""
+    """Query active QGuiApplication.screens() aligned with Win32 EnumDisplayMonitors physical rects."""
     try:
         from PySide6.QtGui import QGuiApplication  # type: ignore[import-not-found]
 
         app = QGuiApplication.instance()
         if app is None:
             return []
-        return monitors_from_qt_screens(list(QGuiApplication.screens()))
+        w32_mons = query_win32_monitors()
+        return monitors_from_qt_screens(list(QGuiApplication.screens()), win32_monitors=w32_mons)
     except Exception:
         return []
 
@@ -664,22 +731,13 @@ class WindowsSystemBackend(SystemBackend):
         return filter_win32_windows(raw, monitors=mons, floating_only=floating_only)
 
     def query_cursor_pos(self) -> tuple[float, float] | None:
-        # Prefer Qt logical coordinates if PySide6 app is active with mixed DPI scaling,
-        # while always using Win32 GetCursorPos (100% click-through) as primary native source.
+        # Win32 GetCursorPos (100% click-through) returns physical virtual-desktop coordinates,
+        # which match MonitorInfo / PerimeterTrack / GetWindowRect 1:1 across all DPI scales.
         u32 = _get_win32_dll("user32")
         if u32 is not None:
             pt = _POINT()
             try:
                 if u32.GetCursorPos(ctypes.byref(pt)):
-                    # Map physical cursor coordinates to Qt logical DIPs when mixed DPI is active
-                    try:
-                        from PySide6.QtGui import QCursor, QGuiApplication  # type: ignore[import-not-found]
-
-                        if QGuiApplication.instance() is not None:
-                            qpt = QCursor.pos()
-                            return (float(qpt.x()), float(qpt.y()))
-                    except Exception:
-                        pass
                     return (float(pt.x), float(pt.y))
             except Exception:
                 pass

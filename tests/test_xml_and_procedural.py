@@ -20,7 +20,15 @@ from pokepet.physics import (
     pet_global_bbox,
     rotate_local_to_global,
 )
+from pokepet.platform.linux.render import _CAIRO_AVAILABLE
+from pokepet.platform.windows.render import WindowsSpritePack
 from pokepet.render import SpritePack
+
+
+def _make_pack(entry: dict, sprite_dir: Path):
+    if _CAIRO_AVAILABLE:
+        return SpritePack(entry, sprite_dir)
+    return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: im)
 
 
 class TestXmlAndProcedural(unittest.TestCase):
@@ -31,7 +39,7 @@ class TestXmlAndProcedural(unittest.TestCase):
     def test_sprite_pack_xml_parse_and_continuous_sparkles(self) -> None:
         entry = self.idx.resolve("Charizard (Shiny)")
         assert entry is not None
-        pack = SpritePack(entry, self.idx.sprite_dir(entry))
+        pack = _make_pack(entry, self.idx.sprite_dir(entry))
         self.assertIn("Walk", pack.metas)
         walk = pack.get_anim("Walk")
         assert walk is not None
