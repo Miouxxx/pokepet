@@ -32,3 +32,6 @@ __all__ = [
     "parse_args",
     "play_shiny_chime",
 ]
+
+if __name__ == "__main__":
+    sys.exit(main())

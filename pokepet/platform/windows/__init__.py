@@ -1,15 +1,16 @@
-"""Windows platform backend (Step 1/2 foundation — Win32/PySide6 overlay arrives in Step 2)."""
+"""Windows 10/11 platform backend (PySide6 + Win32 click-through overlay, tray, system hooks)."""
 
 from __future__ import annotations
 
 from ..base import MenuBackend, OverlayEngineBackend, PlatformBackend, SystemBackend
-from .engine import WindowsEngineBackend
-from .menu import WindowsMenuBackend
+from .engine import WindowsEngineBackend, WindowsPokepetOverlay
+from .menu import PokepetTrayController, WindowsMenuBackend
+from .render import ScaledPixmapCache, WindowsSpritePack
 from .system import WindowsSystemBackend
 
 
 class WindowsPlatformBackend(PlatformBackend):
-    """Aggregate Windows platform backend."""
+    """Aggregate Windows 10/11 platform backend."""
 
     def __init__(self) -> None:
         self._system = WindowsSystemBackend()
@@ -38,9 +39,13 @@ def get_windows_backend() -> WindowsPlatformBackend:
 
 
 __all__ = [
+    "PokepetTrayController",
+    "ScaledPixmapCache",
     "WindowsEngineBackend",
     "WindowsMenuBackend",
     "WindowsPlatformBackend",
+    "WindowsPokepetOverlay",
+    "WindowsSpritePack",
     "WindowsSystemBackend",
     "get_windows_backend",
 ]

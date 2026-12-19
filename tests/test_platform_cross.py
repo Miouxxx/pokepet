@@ -74,8 +74,9 @@ class TestPlatformCross(unittest.TestCase):
             self.assertEqual(get_engine_backend().name, "windows-win32")
             self.assertIsInstance(get_system_backend(), SystemBackend)
             self.assertIsInstance(get_menu_backend(), MenuBackend)
-            with self.assertRaises(NotImplementedError):
-                get_engine_backend().main([])
+            if not get_engine_backend().is_available():
+                with self.assertRaises(RuntimeError):
+                    get_engine_backend().main([])
 
         with patch.object(sys, "platform", "linux"):
             clear_backend_cache()
