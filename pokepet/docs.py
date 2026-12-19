@@ -1,0 +1,326 @@
+"""Obsidian documentation generator, vault auto-detection, and `pokepet doc` launcher."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from . import CONFIG_DIR, DOCS_DIR, SHARE_DIR, __version__
+from .config import PokepetConfig, load_config
+
+OBSIDIAN_JSON_PATH = CONFIG_DIR.parent / "obsidian" / "obsidian.json"
+ROADMAP_PATH = SHARE_DIR / "ROADMAP_105.md"
+
+
+def detect_obsidian_vault(cfg: PokepetConfig | None = None) -> tuple[Path | None, str | None]:
+    """Detect active Obsidian vault path and name from config or ~/.config/obsidian/obsidian.json."""
+    c = cfg or load_config(create_if_missing=False)
+    if c.obsidian_vault:
+        p = Path(c.obsidian_vault).expanduser()
+        if p.is_dir():
+            return p, p.name
+
+    if OBSIDIAN_JSON_PATH.is_file():
+        try:
+            data = json.loads(OBSIDIAN_JSON_PATH.read_text(encoding="utf-8"))
+            vaults = data.get("vaults") if isinstance(data, dict) else {}
+            if isinstance(vaults, dict):
+                candidates: list[tuple[int, int, Path]] = []
+                for info in vaults.values():
+                    if not isinstance(info, dict):
+                        continue
+                    vpath = Path(str(info.get("path") or "")).expanduser()
+                    if not vpath.is_dir():
+                        continue
+                    is_open = 1 if info.get("open") else 0
+                    ts = int(info.get("ts") or 0)
+                    candidates.append((is_open, ts, vpath))
+                if candidates:
+                    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                    chosen = candidates[0][2]
+                    return chosen, chosen.name
+        except Exception:
+            pass
+
+    fallback_notes = Path.home() / "Notes"
+    if (fallback_notes / ".obsidian").is_dir():
+        return fallback_notes, fallback_notes.name
+
+    return None, None
+
+
+def _roadmap_summary() -> tuple[list[str], list[str]]:
+    done: list[str] = []
+    todo: list[str] = []
+    if not ROADMAP_PATH.is_file():
+        return done, todo
+    for line in ROADMAP_PATH.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if s.startswith("- [x] "):
+            done.append(s[6:])
+        elif s.startswith("- [ ] "):
+            todo.append(s[6:])
+    return done, todo
+
+
+def render_obsidian_markdown(cfg: PokepetConfig | None = None) -> str:
+    """Render the complete Obsidian-compatible Markdown documentation for Pokepet."""
+    done_items, todo_items = _roadmap_summary()
+    total = len(done_items) + len(todo_items)
+    done_section = "\n".join(f"- [x] {item}" for item in done_items) or "- (En cours de démarrage)"
+    todo_section = "\n".join(f"- [ ] {item}" for item in todo_items[:30])
+    if len(todo_items) > 30:
+        todo_section += f"\n- *… et {len(todo_items) - 30} autres fonctionnalités dans `ROADMAP_105.md`*"
+    if not todo_items:
+        todo_section = "- 🎉 Toutes les fonctionnalités de la feuille de route sont terminées !"
+
+    return f"""---
+title: Pokepet — Documentation complète
+tags:
+  - pokepet
+  - hyprland
+  - wayland
+  - pokemon
+version: "{__version__}"
+---
+
+# Pokepet — Desktop Pets Pokémon natifs Wayland / Hyprland
+
+> [!tip] Accès rapide
+> Ouvre cette note à tout moment depuis n'importe quel terminal avec `pokepet doc` (ou `pokepet docs`).
+
+## Table des matières
+- [[#Présentation & Fonctionnalités clés]]
+- [[#Commandes CLI]]
+- [[#Raccourcis Hyprland / Rumda]]
+- [[#Configuration (`config.toml`)]]
+- [[#Architecture technique]]
+- [[#Avancement de la feuille de route (105 fonctionnalités)]]
+
+---
+
+## Présentation & Fonctionnalités clés
+
+**Pokepet** est un overlay Wayland natif (`GTK3` + `gtk-layer-shell` + `Cairo`) basé sur les sprites de **PMD SpriteCollab** :
+- **Multi-écrans natif sur le contour extérieur unifié** : une surface `OVERLAY` plein écran (`exclusive_zone = -1`, 100 % click-through) par écran connecté avec hotplug automatique, traversées sans coupure au sol et au plafond, et mode `--floor-only` optionnel.
+- **Rendu pixel-art net & faible CPU** : `cairo.FILTER_NEAREST`, matrices de rotation exactes par multiples de 90° (`0°`, `-90°`, `180°`, `+90°`), redessin ciblé via `queue_draw_area`.
+- **Taux de Shiny (1/10 par défaut)** : `--shiny-rate` (0.0 à 1.0), étoiles pixel-art scintillantes en continu (3–5 étoiles autour du sprite), marqueur `✨` dans `status`.
+- **Règle anti-doublon par forme (`dedup_key`)** : interdit les doublons normal/shiny/altcolor/genre d'une même forme, tout en permettant la coexistence de formes distinctes (`Charizard`, `Charizard (Mega X)`, `Charizard (Gigantamax)`).
+- **Filtre qualité & animations procédurales** : le pool aléatoire n'inclut que les formes avec vrai `Walk` multi-frames (≥ 2 frames, 1 487 formes distinctes) ; les formes sans `Walk` natif invoquées manuellement bénéficient d'animations procédurales (sautillement/squash, micro-respiration, élan + secousse).
+- **Rotation automatique (`--shuffle`)**, **configuration TOML** (`~/.config/pokepet/config.toml`), **base SQLite WAL** (`~/.local/share/pokepet/pokepet.db`), **mode `--debug-overlay`** et **benchmark intégré (`pokepet bench`)**.
+
+---
+
+## Commandes CLI
+
+| Commande | Description | Exemple |
+| :--- | :--- | :--- |
+| `pokepet start [noms...]` | Lance ou met à jour l'overlay | `pokepet start --count 3 --shuffle 5` |
+| `pokepet stop` | Arrête proprement l'overlay | `pokepet stop` |
+| `pokepet toggle` | Bascule démarrage / arrêt (restaure le dernier état) | `pokepet toggle` |
+| `pokepet random [N]` | Remplace les Pokémon actifs par N formes aléatoires | `pokepet random 3 --shiny-rate 0.25` |
+| `pokepet shuffle <min\\|off>` | Modifie ou coupe la rotation automatique à chaud | `pokepet shuffle 1` / `pokepet shuffle off` |
+| `pokepet attack` | Déclenche une attaque sur tous les Pokémon actifs | `pokepet attack` |
+| `pokepet duel [p1] [p2]` | Lance un duel avec barres de PV, K.O. et relève | `pokepet duel Dracaufeu Pikachu` |
+| `pokepet follow [on\\|off]` | Mode compagnon (le Pokémon suit le curseur sur les bords) | `pokepet follow on` |
+| `pokepet pet` / `grab` | Mode caresse (Joy + cœurs) ou attraper/lancer temporaire (5 s) | `pokepet pet` |
+| `pokepet stealth [on\\|off\\|auto]` | Masquage automatique en partage d'écran / OBS | `pokepet stealth auto` |
+| `pokepet zen [on\\|off]` | Mode Zen / Focus (opacité 30 %, marche calme) | `pokepet zen on` |
+| `pokepet dex [--shiny\\|--missing]` | Consulte le Pokédex local SQLite et le Charme Chroma | `pokepet dex --shiny` |
+| `pokepet shiny-stats` | Statistiques de Shiny Hunting (phases, taux, historique) | `pokepet shiny-stats` |
+| `pokepet team <action>` | Gère les équipes (`save`/`load`/`list`/`delete`/`rotate`) | `pokepet team rotate alpha --active 2` |
+| `pokepet pc <action>` | Boîtes PC (`list`/`summon`/`release`/`rename`) | `pokepet pc list` |
+| `pokepet mega [nom]` | Méga-Évolution temporaire avec flash arc-en-ciel | `pokepet mega Dracaufeu` |
+| `pokepet berry [nom]` / `egg [s]` | Lâche une baie pixel-art ou pose un Œuf Pokémon | `pokepet berry Oran` |
+| `pokepet wild` / `catch` | Fait apparaître / capture un Pokémon sauvage (PC) | `pokepet catch` |
+| `pokepet everstone` / `nickname` | Bloque l'évolution (Pierre Stase) ou donne un surnom | `pokepet nickname Dracaufeu Ignis` |
+| `pokepet celebrate` / `fail` | Déclenche joie ou grimace (hooks Zsh/Neovim/build) | `pokepet celebrate` |
+| `pokepet pomo [trav] [pause]` | Mode Pomodoro intégré (ou `pokepet pomo stop`) | `pokepet pomo 25 5` |
+| `pokepet bar-status` | Sortie JSON pour module Quickshell Rumda / Waybar | `pokepet bar-status` |
+| `pokepet userdata` | Affiche le dossier `userdata/` synchronisable (Syncthing) | `pokepet userdata` |
+| `pokepet web start\\|stop` | Mini-API HTTP + interface web mobile responsive | `pokepet web start --port 8765` |
+| `pokepet link <action>` | Traversée multi-PC via TCP/JSON HMAC (LAN/Tailscale) | `pokepet link start --peer <ip-pair>:8767` |
+| `pokepet add [noms...]` | Ajoute un ou plusieurs Pokémon à la volée | `pokepet add "Charizard (Mega X)"` |
+| `pokepet remove <cible\\|all>` | Retire un Pokémon actif à la volée | `pokepet remove pikachu` |
+| `pokepet status` | Affiche l'état, le mode, le périmètre, les écrans et chaque Pokémon | `pokepet status` |
+| `pokepet search <terme>` | Cherche un Pokémon/forme (FR/EN/fuzzy + aperçu Kitty) | `pokepet search dracofeu` |
+| `pokepet info <nom>` | Fiche détaillée (FR/EN, types, gen, vitesse, évolutions, animations) | `pokepet info Dracaufeu` |
+| `pokepet scale <facteur>` | Modifie l'échelle pixel-art à chaud (0.5 à 8.0) | `pokepet scale 2.5` |
+| `pokepet speed <mult>` | Modifie la vitesse à chaud (0.1 à 5.0) | `pokepet speed 1.5` |
+| `pokepet opacity <0.1..1>` | Modifie l'opacité globale à chaud | `pokepet opacity 0.7` |
+| `pokepet tint <#hex\\|off>` | Applique ou retire une teinte couleur légère | `pokepet tint "#89b4fa"` |
+| `pokepet labels [sec]` | Affiche les étiquettes de noms pixel-art temporaires | `pokepet labels 4` |
+| `pokepet pause` / `resume` | Fige les Pokémon en place (mode sticker) ou reprend | `pokepet pause` |
+| `pokepet fav` / `blacklist` | Gère favoris et blacklist (`add`/`rm`/`list`) | `pokepet fav add Pikachu` |
+| `pokepet history [N]` | Affiche l'historique SQLite des apparitions | `pokepet history 20` |
+| `pokepet menu` | Ouvre le sélecteur graphique (`rofi`/`fuzzel`/`wofi`/`walker`) | `pokepet menu` |
+| `pokepet update-sprites` | Met à jour `SpriteCollab` (`git pull`) et réindexe `index.json` | `pokepet update-sprites` |
+| `pokepet list` | Affiche les statistiques de l'index et du pool aléatoire | `pokepet list` |
+| `pokepet bench [secondes]` | Mesure CPU %, RAM RSS, `queue_draw_area`/s et surfaces en cache | `pokepet bench` |
+| `pokepet doc` / `docs` | Synchronise cette documentation et l'ouvre dans Obsidian | `pokepet doc` |
+
+### Options utiles de `pokepet start`
+```bash
+pokepet start Dracaufeu Pikachu --windows --free-flight --real-scale # fenêtres, vol libre, taille réelle
+pokepet start Pikachu Évoli --corners --cursor-fade                  # gardiens d'angles + fade 25% sous curseur
+pokepet start --count 3 --gen 1,2 --type feu,eau --rarity-weights    # filtres avancés + rareté pondérée
+pokepet start Dracaufeu --speed 1.5 --opacity 0.85 # noms FR/EN/fuzzy, vitesse, opacité
+pokepet start Ectoplasma --tint "#89b4fa"          # teinte légère assortie au thème
+pokepet start --count 3 --favorites-only         # tirer uniquement parmi les favoris
+pokepet start --restore                          # restaurer exactement la dernière session
+pokepet start --count 2 --shuffle 5 --scale 3    # rotation toutes les 5 min, échelle x3
+pokepet start --count 2 --shiny-rate 1.0         # 100 % shiny garanti
+pokepet start --count 2 --floor-only             # marche limitée au sol uniquement
+pokepet start --count 2 --debug-overlay          # affiche périmètre, zones sales, fenêtres et vecteurs
+```
+
+---
+
+## Raccourcis Hyprland
+
+Exemple à ajouter dans `~/.config/hypr/hyprland.conf` (ou ton gestionnaire de raccourcis) :
+
+| Raccourci | Action |
+| :--- | :--- |
+| `SUPER + SHIFT + P` | `pokepet toggle` (allumer / éteindre) |
+| `SUPER + ALT + P` | `pokepet attack` (déclencher une attaque) |
+| `SUPER + SHIFT + ALT + P` | `pokepet random` (nouveaux Pokémon aléatoires) |
+| `SUPER + CTRL + P` | `pokepet menu` (sélecteur graphique rofi/fuzzel) |
+
+---
+
+## Configuration (`config.toml`)
+
+> [!note] Emplacement
+> Fichier généré automatiquement : `~/.config/pokepet/config.toml` (respecte `$XDG_CONFIG_HOME`)
+> Base SQLite (mode WAL) : `~/.local/share/pokepet/pokepet.db` (respecte `$XDG_DATA_HOME`)
+
+Toutes les options réseau, audio, météo ou intrusives sont **désactivées par défaut**. Sections principales :
+- `[general]` : `scale`, `layer`, `floor_only`, `shuffle_minutes`, `shiny_rate`, `speed_multiplier`, `opacity`, `real_scale`, `debug_overlay`.
+- `[visuals]` : `shadows`, `mega_legendary_aura`, `type_particles`, `tint`, `night_tint`, `wallpaper_palette`, `lru_cache_size`.
+- `[behavior]` : `walk_on_windows`, `free_flight`, `day_night_cycle`, `cursor_reaction`, `cursor_fade`, `auto_pause_fullscreen`, `stealth_auto`, `battery_eco`.
+- `[rpg]` : `evolution_enabled`, `rarity_weights`, `wild_encounters`, `shiny_sound`, `shiny_notify`.
+- `[integrations]` : `music_dance`, `cpu_reaction`, `battery_reaction`, `dbus_notifications`, `weather_enabled`.
+- `[network]` : `web_enabled`, `webhook_enabled`, `mqtt_enabled`, `link_enabled`, `discord_rpc`.
+- `[docs]` : `obsidian_vault` (vide = auto-détection via `~/.config/obsidian/obsidian.json`), `obsidian_folder`.
+
+---
+
+## Architecture technique
+
+Package modulaire dans `~/.local/share/pokepet/pokepet/` (avec shims de compatibilité `pokepet_engine.py`, `pokepet_index.py` et `~/.local/bin/pokepet`) :
+- `pokepet/index.py` — Indexation rapide FR/EN/fuzzy, `dedup_key`, `get_shiny_variant`, `pick_random` (`has_real_walk`, filtres avancés).
+- `pokepet/physics.py` — Périmètre extérieur unifié (`build_union_outer_perimeter`), physique curviligne, particules shiny/Ultra-Shiny, virages lissés 150 ms, animations procédurales.
+- `pokepet/behaviors.py` — Marche sur fenêtres (`--windows`), sauts paraboliques, gravité/rebonds, vol libre, bulles d'émotions, particules d'attaque par type, mini-combats & Mode Duel.
+- `pokepet/interactions.py` — Suivi/esquive/fade curseur click-through, modes temporaires `pet`/`grab`, détection stealth/screencast, gardiens d'angles.
+- `pokepet/rpg.py` — Charme Chroma, son rétro 8-bit (`pw-play`), évolutions, Méga-Évolutions, baies, Œufs, captures sauvages, météo Open-Meteo, notifications `notify-send`.
+- `pokepet/integrations.py` — CPU/GPU sans réveil D3cold, batterie & mode éco, MPRIS/playerctl, Pomodoro, Webhook/MQTT, `logind` `PrepareForSleep`, teinte nocturne, palette wallpaper, accueil quotidien.
+- `pokepet/network.py` — Mini-API HTTP & Web UI mobile (`pokepet web`), traversée multi-PC HMAC (`pokepet link`), Discord Rich Presence IPC pur Python.
+- `pokepet/render.py` — `SpritePack`, ombres natives `*-Shadow.png`, cache LRU pré-scalé, `MonitorOverlayWindow` (`gtk-layer-shell`, redessin événementiel, `--debug-overlay`).
+- `pokepet/hypr.py` — Requêtes `hyprctl` (`monitors`, `clients`, `cursorpos`) et écouteur événementiel `.socket2.sock`.
+- `pokepet/engine.py` — Contrôleur central `PokepetOverlay`, serveur socket Unix `$XDG_RUNTIME_DIR/pokepet.sock`, signaux.
+- `pokepet/config.py` / `storage.py` / `bench.py` / `menu.py` / `preview.py` / `docs.py` / `cli.py` — Config TOML, SQLite WAL, benchmark, menu graphique, aperçu Kitty, doc Obsidian et CLI.
+- `integrations/` & `native/` & `packaging/arch/PKGBUILD` — Hook Zsh, widget Quickshell Rumda, Waybar, Neovim (`~/.config/nvim/lua/pokepet.lua`), service systemd user, prototype C natif et packaging Arch.
+- `tests/` — Suite de tests permanente (`54` tests exécutés avec `pytest`).
+
+---
+
+## Avancement de la feuille de route (105 fonctionnalités)
+
+> [!info] Progression
+> **{len(done_items)} / {total}** étapes cochées dans `~/.local/share/pokepet/ROADMAP_105.md`.
+
+### Fonctionnalités actives / validées
+{done_section}
+
+### Prochaines étapes prévues
+{todo_section}
+"""
+
+
+def sync_docs(cfg: PokepetConfig | None = None) -> dict[str, Any]:
+    """Generate ~/.local/share/pokepet/docs/Pokepet.md and sync to active Obsidian vault if found."""
+    c = cfg or load_config(create_if_missing=False)
+    content = render_obsidian_markdown(c)
+
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    local_doc = DOCS_DIR / "Pokepet.md"
+    local_doc.write_text(content, encoding="utf-8")
+
+    vault_path, vault_name = detect_obsidian_vault(c)
+    vault_doc: Path | None = None
+    rel_note = f"{c.obsidian_folder}/Pokepet"
+    if vault_path is not None:
+        try:
+            target_dir = vault_path / c.obsidian_folder
+            target_dir.mkdir(parents=True, exist_ok=True)
+            vault_doc = target_dir / "Pokepet.md"
+            vault_doc.write_text(content, encoding="utf-8")
+        except OSError:
+            vault_doc = None
+
+    uri: str | None = None
+    if vault_name and vault_doc is not None:
+        q_vault = urllib.parse.quote(vault_name, safe="")
+        q_file = urllib.parse.quote(rel_note, safe="")
+        uri = f"obsidian://open?vault={q_vault}&file={q_file}"
+
+    return {
+        "local_doc": local_doc,
+        "vault_path": vault_path,
+        "vault_name": vault_name,
+        "vault_doc": vault_doc,
+        "uri": uri,
+    }
+
+
+def open_docs(cfg: PokepetConfig | None = None, no_launch: bool = False) -> dict[str, Any]:
+    """Sync documentation and open it cleanly in Obsidian (detached) with graceful fallback."""
+    info = sync_docs(cfg)
+    if no_launch:
+        info["launched"] = False
+        return info
+
+    uri = info.get("uri")
+    local_doc: Path = info["local_doc"]
+    launched = False
+    method = "none"
+
+    if uri and shutil.which("obsidian"):
+        opener = shutil.which("xdg-open") or shutil.which("obsidian")
+        if opener:
+            try:
+                subprocess.Popen(
+                    [opener, uri],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+                launched = True
+                method = Path(opener).name
+            except OSError:
+                launched = False
+    elif shutil.which("xdg-open"):
+        try:
+            subprocess.Popen(
+                ["xdg-open", str(local_doc)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+            launched = True
+            method = "xdg-open-file"
+        except OSError:
+            launched = False
+
+    info["launched"] = launched
+    info["method"] = method
+    return info
