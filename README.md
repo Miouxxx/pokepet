@@ -9,7 +9,14 @@ Cross-platform Pokémon desktop pets overlay for **Linux (Arch / Wayland / Hyprl
 - **Shiny Hunting & RPG**: 1/10 default `--shiny-rate`, continuous pixel-art stars (+ 1/16 Ultra-Shiny squares), form-based deduplication (`dedup_key`), SQLite WAL Pokédex (`pokepet dex`, `shiny-stats`, Shiny Charm), teams, PC Boxes, wild capture (`[SAUVAGE]`), Mega Evolution, berries, eggs, Duel mode, and French/English fuzzy search.
 - **Native OS integrations**: floating window walking (`--windows`), fullscreen 0% CPU auto-pause, Stealth capture protection (OBS/Discord), Zen mode, Pomodoro, battery 24/60 FPS eco mode, 8-bit shiny chime (`--sound`), tray icon & quick-search menu (`pokepet menu`), `pokepet autostart`, Web UI (`pokepet web`), multi-PC screen crossing (`pokepet link`), and Obsidian docs (`pokepet doc`).
 
-## Windows 10/11 Installation (PowerShell, no admin rights)
+## Windows 10/11 Installation
+
+### Option A — Standalone Installer / Portable `.exe` (no Python or Git required)
+
+1. Download `Pokepet-Setup.exe` (per-user Inno Setup installer, no admin rights) or the portable `Pokepet` zip from GitHub Releases, or build locally with `.\packaging\windows\build_exe.ps1`.
+2. Launch **Pokepet** (`Pokepet.exe`): on first run, the **Setup Wizard** automatically offers to download **PMD SpriteCollab** and build the local index (`%LOCALAPPDATA%\pokepet`), then opens the **PySide6 Desktop Control Center** (Pokémon selector, live controls, shiny/RPG stats, settings, and Windows startup toggle).
+
+### Option B — From Source (PowerShell, no admin rights)
 
 Prerequisites: **Python 3.11+** and **Git for Windows**.
 
@@ -34,6 +41,9 @@ To uninstall on Windows:
 ## Quickstart (Linux & Windows)
 
 ```bash
+# Open the PySide6 Desktop Control Center (or `pokepetw` / `Pokepet.exe`)
+pokepet gui
+
 # Start 3 random Pokémon rotating every 5 minutes
 pokepet start --count 3 --shuffle 5
 
@@ -74,6 +84,7 @@ pokepet start "Pikachu" --sound --windows
 | **Battery / Eco FPS (`#48/#55`)** | `/sys/class/power_supply` (24 / 50 FPS) | Win32 `GetSystemPowerStatus` (24 / 60 FPS) |
 | **CPU & Suspend (`#47/#60`)** | `/proc/stat`, sysfs GPU (D3cold-safe), `logind` DBus | `psutil` / `GetSystemTimes` (no dGPU wake), `WM_POWERBROADCAST` + `dt` jump |
 | **Launcher Menu & Tray (`#53/#67`)** | `fuzzel`/`rofi`/`wofi`/`walker` + Quickshell/Waybar | `QSystemTrayIcon` + PySide6 FR/EN quick-search dialog (`pokepet menu`) |
+| **Desktop Control Center & Installer** | CLI / `pokepet menu` | `pokepet gui` / `pokepetw` / `Pokepet.exe` (PySide6 Control Center + Setup Wizard, Inno Setup `Pokepet-Setup.exe`) |
 | **Autostart (`pokepet autostart`)** | `systemd --user` (`~/.config/systemd/user/pokepet.service`) | Silent `pythonw.exe` launcher in `Startup\pokepet.vbs` |
 | **Paths (Config / Data)** | `~/.config/pokepet` & `~/.local/share/pokepet` | `%APPDATA%\pokepet` & `%LOCALAPPDATA%\pokepet` |
 | **RPG, Shiny, Web, Link, Docs** | 100% shared (`physics`, `behaviors`, `rpg`, `storage`, `network`) | 100% shared (`physics`, `behaviors`, `rpg`, `storage`, `network`) |
@@ -89,9 +100,12 @@ Pokepet ships with rich passive visuals, ambience, and RPG features **enabled by
 
 ## Architecture
 
-- `pokepet/` — Modular cross-platform Python package (`physics`, `behaviors`, `interactions`, `rpg`, `integrations`, `network`, `index`, `config`, `storage`, `ipc`, `docs`, `cli`).
+- `pokepet/` — Modular cross-platform Python package (`physics`, `behaviors`, `interactions`, `rpg`, `integrations`, `network`, `index`, `config`, `storage`, `ipc`, `docs`, `cli`, `sprite_setup`).
+- `pokepet/gui/` — PySide6 Desktop Control Center (`app.py`, `launcher.py`, `wizard.py`) with First-Run Setup Wizard.
 - `pokepet/platform/linux/` — Linux Wayland/Hyprland GTK3 + `gtk-layer-shell` backend (`engine`, `render`, `system`, `menu`, `hypr`).
 - `pokepet/platform/windows/` — Windows 10/11 PySide6 + Win32 ctypes backend (`engine`, `render`, `system`, `menu`).
+- `packaging/windows/` — PyInstaller (`pokepet.spec`, `build_exe.ps1`, `make_icon.py`, `pokepet_entry.py`) & Inno Setup (`pokepet.iss`).
+- `.github/workflows/build-windows.yml` — Automated Windows `.exe` & `Pokepet-Setup.exe` CI build.
 - `install.ps1` / `uninstall.ps1` — User-level Windows PowerShell installer & uninstaller.
 - `tests/` — Permanent `pytest` test suite (including Linux-runnable Windows backend tests).
 - `integrations/` — Optional Zsh build hook, Rumda Quickshell widget, Waybar snippet.
