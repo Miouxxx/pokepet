@@ -291,6 +291,10 @@ class PokepetTrayController:
         menu.addAction(self._status_action)
         menu.addSeparator()
 
+        act_gui = QAction("🖥️ Ouvrir le Centre de contrôle", menu)
+        act_gui.triggered.connect(self._on_open_control_center)
+        menu.addAction(act_gui)
+
         act_search = QAction("🔍 Invoquer / Menu rapide (FR/EN)...", menu)
         act_search.triggered.connect(self._on_quick_search)
         menu.addAction(act_search)
@@ -353,9 +357,14 @@ class PokepetTrayController:
     def _on_tray_activated(self, reason: Any) -> None:
         from PySide6.QtWidgets import QSystemTrayIcon  # type: ignore[import-not-found]
 
+        trig = getattr(QSystemTrayIcon.ActivationReason, "Trigger", None) if hasattr(QSystemTrayIcon, "ActivationReason") else getattr(QSystemTrayIcon, "Trigger", 3)
         dbl = getattr(QSystemTrayIcon.ActivationReason, "DoubleClick", None) if hasattr(QSystemTrayIcon, "ActivationReason") else getattr(QSystemTrayIcon, "DoubleClick", 2)
-        if reason == dbl:
-            self.engine.trigger_all_attacks()
+        if reason in (trig, dbl):
+            self._on_open_control_center()
+
+    def _on_open_control_center(self) -> None:
+        if hasattr(self.engine, "open_control_center"):
+            self.engine.open_control_center()
 
     def _on_random(self) -> None:
         count = max(1, len(self.engine.pets))

@@ -10,6 +10,24 @@ from pathlib import Path
 __version__ = "2.0.0"
 
 
+def is_frozen() -> bool:
+    """Return True when running inside a PyInstaller-packaged executable."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def get_bundle_dir() -> Path:
+    """Return PyInstaller _MEIPASS bundle dir when frozen, or repository root in dev mode."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent.parent
+
+
+def get_app_executable() -> Path:
+    """Return the active executable path (Pokepet.exe when frozen, or Python interpreter in dev)."""
+    return Path(sys.executable)
+
+
 def _is_win32(platform: str | None = None) -> bool:
     return (sys.platform if platform is None else platform) == "win32"
 

@@ -476,23 +476,41 @@ def _vbs_quote_arg(arg: str) -> str:
 def build_windows_autostart_vbs(
     command: list[str] | None = None,
     pythonw_exe: str | Path | None = None,
+    *,
+    frozen: bool | None = None,
 ) -> str:
-    """Build a silent VBScript launcher (zero console window) for Windows Startup folder."""
-    pyw = resolve_pythonw_executable(pythonw_exe)
-    if command:
-        first_low = Path(command[0]).name.lower()
-        if first_low in ("pythonw.exe", "python.exe", "pokepetw.exe", "pokepet.exe"):
-            full_cmd = list(command)
-            if first_low == "python.exe":
-                full_cmd[0] = resolve_pythonw_executable(command[0])
-        else:
-            # Treat passed items as engine/CLI arguments (e.g. ["--count", "10", "--shuffle", "2", "--sound"])
-            args = list(command)
-            if args and args[0].lower() == "start":
-                args = args[1:]
-            full_cmd = [pyw, "-m", "pokepet.engine", *args]
+    """Build a silent VBScript launcher (zero console window) for Windows Startup folder.
+
+    When running from a PyInstaller-frozen Pokepet.exe, targets `Pokepet.exe --autostart ...`
+    directly instead of `pythonw.exe -m pokepet.engine`.
+    """
+    is_pkg = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
+    exe_candidate = Path(sys.executable if pythonw_exe is None else pythonw_exe)
+    is_pokepet_exe = is_pkg or exe_candidate.name.lower() in ("pokepet.exe", "pokepetw.exe")
+
+    if is_pokepet_exe:
+        args = list(command or [])
+        if args and Path(args[0]).name.lower() in ("pokepet.exe", "pokepetw.exe"):
+            args = args[1:]
+        if args and args[0].lower() in ("start", "--autostart", "--engine"):
+            args = args[1:]
+        full_cmd = [str(exe_candidate), "--autostart", *args]
     else:
-        full_cmd = [pyw, "-m", "pokepet.engine"]
+        pyw = resolve_pythonw_executable(pythonw_exe)
+        if command:
+            first_low = Path(command[0]).name.lower()
+            if first_low in ("pythonw.exe", "python.exe", "pokepetw.exe", "pokepet.exe"):
+                full_cmd = list(command)
+                if first_low == "python.exe":
+                    full_cmd[0] = resolve_pythonw_executable(command[0])
+            else:
+                # Treat passed items as engine/CLI arguments (e.g. ["--count", "10", "--shuffle", "2", "--sound"])
+                args = list(command)
+                if args and args[0].lower() == "start":
+                    args = args[1:]
+                full_cmd = [pyw, "-m", "pokepet.engine", *args]
+        else:
+            full_cmd = [pyw, "-m", "pokepet.engine"]
 
     exe_vbs = f'""{str(full_cmd[0]).replace(chr(34), chr(34) * 2)}""'
     rest_vbs = " ".join(_vbs_quote_arg(tok) for tok in full_cmd[1:])

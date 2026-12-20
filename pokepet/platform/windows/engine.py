@@ -177,6 +177,7 @@ class WindowsPokepetOverlay:
         self._app = qt_app
         self._dispatcher: Any = None
         self._tray: PokepetTrayController | None = None
+        self._control_center: Any = None
 
         self.scale = max(0.5, min(8.0, float(scale)))
         self._scale_explicit = bool(scale_explicit)
@@ -2727,6 +2728,10 @@ class WindowsPokepetOverlay:
                 "pets": pets_status,
             }
 
+        if cmd == "open_gui":
+            ok = self.open_control_center()
+            return {"ok": ok}
+
         if cmd == "stop":
             if ensure_pyside6_loaded() and self._app is not None:
                 from PySide6.QtCore import QTimer  # type: ignore[import-not-found]
@@ -2782,10 +2787,35 @@ class WindowsPokepetOverlay:
         if self._app is not None:
             self._app.exec()
 
+    def open_control_center(self) -> bool:
+        """Open or focus the embedded PySide6 Desktop Control Center without blocking the overlay."""
+        if not ensure_pyside6_loaded() or self._app is None:
+            return False
+        try:
+            if self._control_center is None:
+                from ...gui import create_control_center
+
+                self._control_center = create_control_center(
+                    engine=self,
+                    on_quit_all=self.shutdown,
+                )
+            self._control_center.bring_to_front()
+            return True
+        except Exception as exc:
+            LOG.warning("Impossible d'ouvrir le Centre de contrôle : %s", exc)
+            return False
+
     def shutdown(self) -> None:
         if self._closing:
             return
         self._closing = True
+        if self._control_center is not None:
+            try:
+                self._control_center._force_quit = True
+                self._control_center.close()
+            except Exception:
+                pass
+            self._control_center = None
         self._end_interactive_mode()
         self._save_state()
         self._cancel_shuffle_timer()

@@ -20,6 +20,7 @@ from . import (
     STATE_FILE,
     ensure_userdata_layout,
     ipc_info_path,
+    is_frozen,
     log_path,
     pid_path,
     socket_path,
@@ -250,15 +251,18 @@ def spawn_daemon(
     quiet: bool = False,
 ) -> int:
     python_exe = sys.executable
-    if sys.platform == "win32" and not foreground:
-        pyw_candidate = Path(sys.executable).with_name("pythonw.exe")
-        if pyw_candidate.is_file():
-            python_exe = str(pyw_candidate)
-
-    if sys.platform != "win32" and ENGINE_SHIM_PATH.is_file():
-        engine_entry = [python_exe, str(ENGINE_SHIM_PATH)]
+    if is_frozen():
+        engine_entry = [python_exe, "--engine"]
     else:
-        engine_entry = [python_exe, "-m", "pokepet.engine"]
+        if sys.platform == "win32" and not foreground:
+            pyw_candidate = Path(sys.executable).with_name("pythonw.exe")
+            if pyw_candidate.is_file():
+                python_exe = str(pyw_candidate)
+
+        if sys.platform != "win32" and ENGINE_SHIM_PATH.is_file():
+            engine_entry = [python_exe, str(ENGINE_SHIM_PATH)]
+        else:
+            engine_entry = [python_exe, "-m", "pokepet.engine"]
 
     cmd = [
         *engine_entry,
@@ -337,9 +341,10 @@ def spawn_daemon(
         "close_fds": True,
     }
     if sys.platform == "win32":
-        is_gui_py = Path(python_exe).name.lower() == "pythonw.exe"
+        exe_low = Path(python_exe).name.lower()
+        is_gui_bin = is_frozen() or exe_low in ("pythonw.exe", "pokepet.exe", "pokepetw.exe")
         base_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-        if is_gui_py:
+        if is_gui_bin:
             base_flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
         else:
             base_flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -1466,20 +1471,31 @@ def cmd_history(args: argparse.Namespace) -> int:
 
 
 def cmd_update_sprites(_args: argparse.Namespace) -> int:
-    repo = SHARE_DIR / "SpriteCollab"
-    if not (repo / ".git").exists():
-        print(f"Dépôt SpriteCollab introuvable : {repo}", file=sys.stderr)
+    from .sprite_setup import sync_and_index_sprites
+
+    try:
+        res = sync_and_index_sprites(
+            data_dir=SHARE_DIR,
+            progress_cb=lambda pct, msg: print(f"[{pct:3d}%] {msg}"),
+        )
+        st = res.get("stats") or {}
+        print(
+            f"Sprites synchronisés ({res.get('method')}) : "
+            f"{st.get('total_entries', 0)} entrées ({st.get('base_pokemon', 0)} Pokémon)."
+        )
+        return 0
+    except Exception as exc:
+        print(f"Erreur lors de la mise à jour des sprites : {exc}", file=sys.stderr)
         return 1
-    print("Mise à jour du dépôt SpriteCollab (git pull)...")
-    rc = subprocess.call(["git", "-C", str(repo), "pull", "--ff-only"])
-    if rc != 0:
-        print("Échec de git pull sur SpriteCollab.", file=sys.stderr)
-        return rc
-    print("Réindexation de index.json...")
-    builder = SHARE_DIR / "build_index.py"
-    if not builder.is_file():
-        builder = Path(__file__).resolve().parent.parent / "build_index.py"
-    return subprocess.call([sys.executable, str(builder), "--data-dir", str(SHARE_DIR)])
+
+
+def cmd_gui(_args: argparse.Namespace) -> int:
+    from .gui import is_gui_available, launch_desktop_app
+
+    if not is_gui_available():
+        print("PySide6 est requis pour le Centre de contrôle graphique (`pokepet gui`).", file=sys.stderr)
+        return 1
+    return launch_desktop_app(["--gui"])
 
 
 def cmd_autostart(args: argparse.Namespace) -> int:
@@ -1971,6 +1987,9 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
     p_menu = sub.add_parser("menu", help="Ouvrir le sélecteur graphique (Linux rofi/fuzzel/wofi/walker, Windows PySide6)")
     p_menu.set_defaults(func=cmd_menu)
 
+    p_gui = sub.add_parser("gui", help="Ouvrir le Centre de contrôle graphique de bureau (PySide6)")
+    p_gui.set_defaults(func=cmd_gui)
+
     p_comp = sub.add_parser("_complete-names", help=argparse.SUPPRESS)
     p_comp.set_defaults(func=cmd_complete_names)
 
@@ -1990,6 +2009,18 @@ def build_parser(cfg: PokepetConfig | None = None) -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is None:
+            try:
+                setattr(sys, stream_name, open(os.devnull, "w", encoding="utf-8"))
+            except OSError:
+                pass
+        elif hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     cfg = load_config(create_if_missing=True)
     parser = build_parser(cfg=cfg)
     args = parser.parse_args(argv)
@@ -1997,8 +2028,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def main_gui(argv: list[str] | None = None) -> int:
-    """GUI script entry point (`pokepetw`) launching the overlay directly without a console window."""
+    """GUI script entry point (`pokepetw` / `Pokepet.exe`) opening Control Center or engine modes."""
+    from .gui import is_gui_available, launch_desktop_app
+
     raw = list(sys.argv[1:] if argv is None else argv)
+    if is_gui_available():
+        return launch_desktop_app(raw)
     if not raw:
         return get_engine_backend().main([])
     first = raw[0].lower()

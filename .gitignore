@@ -21,6 +21,8 @@ build/
 .pytest_cache/
 .venv/
 venv/
+*.exe
+packaging/windows/*.ico
 
 # Logs & temporary files
 *.log

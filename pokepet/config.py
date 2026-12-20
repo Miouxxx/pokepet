@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -339,3 +341,140 @@ def load_config(path: Path | None = None, create_if_missing: bool = True) -> Pok
         monitor_profiles=monitor_profiles,
         raw=data,
     )
+
+
+def _toml_bool(val: bool) -> str:
+    return "true" if bool(val) else "false"
+
+
+def _toml_str(val: str) -> str:
+    return json.dumps(str(val), ensure_ascii=False)
+
+
+def _toml_num(val: float | int) -> str:
+    if isinstance(val, bool):
+        return _toml_bool(val)
+    if isinstance(val, int):
+        return str(val)
+    f = float(val)
+    if not math.isfinite(f):
+        return "0.0"
+    return f"{f:g}" if "." in f"{f:g}" or "e" in f"{f:g}" else f"{f:.1f}"
+
+
+def serialize_config_toml(cfg: PokepetConfig) -> str:
+    """Serialize a PokepetConfig instance into a clean, readable TOML document."""
+    lines = [
+        "# Pokepet — Configuration utilisateur (enregistrée automatiquement)",
+        "",
+        "[general]",
+        f"count = {max(1, min(50, int(cfg.count)))}",
+        f"scale = {_toml_num(cfg.scale)}",
+        f"layer = {_toml_str(cfg.layer)}",
+        f"floor_only = {_toml_bool(cfg.floor_only)}",
+        f"shuffle_minutes = {_toml_num(cfg.shuffle_minutes)}",
+        f"shiny_rate = {_toml_num(cfg.shiny_rate)}",
+        f"speed_multiplier = {_toml_num(cfg.speed_multiplier)}",
+        f"opacity = {_toml_num(cfg.opacity)}",
+        f"real_scale = {_toml_bool(cfg.real_scale)}",
+        f"debug_overlay = {_toml_bool(cfg.debug_overlay)}",
+        "",
+        "[visuals]",
+        f"shadows = {_toml_bool(cfg.shadows)}",
+        f"mega_legendary_aura = {_toml_bool(cfg.mega_legendary_aura)}",
+        f"type_particles = {_toml_bool(cfg.type_particles)}",
+        f"pokeball_fx = {_toml_bool(cfg.pokeball_fx)}",
+        f"tint = {_toml_str(cfg.tint)}",
+        f"night_tint = {_toml_bool(cfg.night_tint)}",
+        f"wallpaper_palette = {_toml_bool(cfg.wallpaper_palette)}",
+        f"lru_cache_size = {max(32, min(4096, int(cfg.lru_cache_size)))}",
+        "",
+        "[behavior]",
+        f"walk_on_windows = {_toml_bool(cfg.walk_on_windows)}",
+        f"windows_floating_only = {_toml_bool(cfg.windows_floating_only)}",
+        f"screen_jumps = {_toml_bool(cfg.screen_jumps)}",
+        f"free_flight = {_toml_bool(cfg.free_flight)}",
+        f"day_night_cycle = {_toml_bool(cfg.day_night_cycle)}",
+        f"cursor_reaction = {_toml_bool(cfg.cursor_reaction)}",
+        f"cursor_fade = {_toml_bool(cfg.cursor_fade)}",
+        f"auto_pause_fullscreen = {_toml_bool(cfg.auto_pause_fullscreen)}",
+        f"stealth = {_toml_str(cfg.stealth_mode)}",
+        f"stealth_auto = {_toml_bool(cfg.stealth_mode == 'auto')}",
+        f"battery_eco = {_toml_bool(cfg.battery_eco)}",
+        f"typing_reaction = {_toml_bool(cfg.typing_reaction)}",
+        "",
+        "[rpg]",
+        f"evolution_enabled = {_toml_bool(cfg.evolution_enabled)}",
+        f"rarity_weights = {_toml_bool(cfg.rarity_weights)}",
+        f"wild_encounters = {_toml_bool(cfg.wild_encounters)}",
+        f"falling_berries = {_toml_bool(cfg.falling_berries)}",
+        f"shiny_sound = {_toml_bool(cfg.shiny_sound)}",
+        f"shiny_sound_volume = {_toml_num(cfg.shiny_sound_volume)}",
+        f"shiny_notify = {_toml_bool(cfg.shiny_notify)}",
+        "",
+        "[integrations]",
+        f"music_dance = {_toml_bool(cfg.music_dance)}",
+        f"cpu_reaction = {_toml_bool(cfg.cpu_reaction)}",
+        f"battery_reaction = {_toml_bool(cfg.battery_reaction)}",
+        f"dbus_notifications = {_toml_bool(cfg.dbus_notifications)}",
+        f"weather_enabled = {_toml_bool(cfg.weather_enabled)}",
+        f"weather_lat = {_toml_num(cfg.weather_lat)}",
+        f"weather_lon = {_toml_num(cfg.weather_lon)}",
+        "",
+        "[network]",
+        f"web_enabled = {_toml_bool(cfg.web_enabled)}",
+        f"web_host = {_toml_str(cfg.web_host)}",
+        f"web_port = {int(cfg.web_port)}",
+        f"webhook_enabled = {_toml_bool(cfg.webhook_enabled)}",
+        f"webhook_port = {int(cfg.webhook_port)}",
+        f"mqtt_enabled = {_toml_bool(cfg.mqtt_enabled)}",
+        f"mqtt_host = {_toml_str(cfg.mqtt_host)}",
+        f"mqtt_port = {int(cfg.mqtt_port)}",
+        f"mqtt_topic = {_toml_str(cfg.mqtt_topic)}",
+        f"link_enabled = {_toml_bool(cfg.link_enabled)}",
+        f"link_host = {_toml_str(cfg.link_host)}",
+        f"link_port = {int(cfg.link_port)}",
+        f"link_secret = {_toml_str(cfg.link_secret)}",
+        f"link_peer = {_toml_str(cfg.link_peer)}",
+        f"link_edge = {_toml_str(cfg.link_edge)}",
+        f"discord_rpc = {_toml_bool(cfg.discord_rpc)}",
+        "",
+        "[docs]",
+        f"obsidian_vault = {_toml_str(cfg.obsidian_vault)}",
+        f"obsidian_folder = {_toml_str(cfg.obsidian_folder)}",
+    ]
+
+    if cfg.workspaces:
+        lines.append("")
+        lines.append("[workspaces]")
+        for k, v in cfg.workspaces.items():
+            items = ", ".join(_toml_str(str(x)) for x in v)
+            lines.append(f"{_toml_str(str(k))} = [{items}]")
+
+    if cfg.monitor_profiles:
+        lines.append("")
+        for sig, prof in cfg.monitor_profiles.items():
+            if not isinstance(prof, dict):
+                continue
+            lines.append(f"[monitor_profiles.{_toml_str(str(sig))}]")
+            for pk, pv in prof.items():
+                if isinstance(pv, bool):
+                    lines.append(f"{pk} = {_toml_bool(pv)}")
+                elif isinstance(pv, (int, float)):
+                    lines.append(f"{pk} = {_toml_num(pv)}")
+                elif isinstance(pv, str):
+                    lines.append(f"{pk} = {_toml_str(pv)}")
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def save_config(cfg: PokepetConfig, path: Path | None = None) -> Path:
+    """Atomically write PokepetConfig to config.toml."""
+    target = default_config_path() if path is None else Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = serialize_config_toml(cfg)
+    tmp = target.with_suffix(".toml.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, target)
+    return target

@@ -1,0 +1,70 @@
+name: Build Windows Desktop App & Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Create venv & install Windows + dev dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -e ".[windows,dev]" pyinstaller
+
+      - name: Compile-check all Python files
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Include *.py | Where-Object { $_.FullName -notlike "*\.venv\*" } | Select-Object -ExpandProperty FullName
+          .\.venv\Scripts\python.exe -m py_compile $files
+
+      - name: Run unit tests (Windows backend, GUI, packaging, cross-platform)
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m pytest tests/test_platform_cross.py tests/test_windows_backend.py tests/test_config_storage_ipc_docs.py tests/test_wild_label_dirty_rects.py -v
+
+      - name: Build Pokepet.exe & Pokepet-Setup.exe
+        shell: pwsh
+        run: |
+          .\packaging\windows\build_exe.ps1 -Clean
+
+      - name: Package portable ZIP archive
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\Pokepet\* -DestinationPath dist\Pokepet-Windows-Portable.zip -Force
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepet-windows
+          path: |
+            dist/Pokepet-Setup.exe
+            dist/Pokepet-Windows-Portable.zip
+          if-no-files-found: error
+
+      - name: Attach binaries to GitHub Release on v* tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Pokepet-Setup.exe
+            dist/Pokepet-Windows-Portable.zip
