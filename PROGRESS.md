@@ -309,3 +309,13 @@
 - **Packaging, Installeur & Documentation (`pyproject.toml`, `install.ps1`, `uninstall.ps1`, `README.md`, `pokepet/docs.py`, `build_index.py`)** :
   - Entrypoints `pokepet = "pokepet.cli:main"` et `[project.gui-scripts] pokepetw = "pokepet.cli:main_gui"`, extras `windows = ["PySide6>=6.6", "Pillow>=10.0", "psutil>=5.9"]` et `dev = ["pytest>=7.0"]`.
   - Installeur PowerShell `install.ps1` (et `uninstall.ps1`) idempotent sans droits admin avec option `-Autostart` (10 Pokémon, shuffle 2 min, son ON).
+
+### Centre de contrôle PySide6, exécutable PyInstaller & installeur Inno Setup (Terminée)
+- **Centre de contrôle & Assistant de premier lancement (`pokepet/gui/`, `pokepet/sprite_setup.py`)** :
+  - Interface desktop PySide6 (`app.py`, `launcher.py`, `wizard.py`) avec sélecteur de Pokémon, contrôles en direct, stats shiny/RPG, configuration, gestion du démarrage Windows et téléchargement/indexation automatique de `SpriteCollab` au premier lancement.
+  - Exposition via `pokepet gui`, `pokepetw` et le binaire autonome `Pokepet.exe`.
+- **Packaging Windows autonome (`packaging/windows/`, `.github/workflows/build-windows.yml`)** :
+  - `make_icon.py`, `pokepet_entry.py`, `pokepet.spec`, `build_exe.ps1` (génération de `dist\Pokepet\Pokepet.exe`), `pokepet.iss` (installeur utilisateur Inno Setup `Pokepet-Setup.exe`) et workflow GitHub Actions.
+- **Validation** :
+  - Smoke test de `dist\Pokepet\Pokepet.exe` vérifié dans `%LOCALAPPDATA%\pokepet\pokepet.log` : multi-écrans Windows détectés (`NE153WUM-NY1` + `24E6CA`, `10080 px`), IPC TCP loopback actif, auto-pause plein écran et mode interactif `pet` propres, zéro erreur ni warning.
+  - `pytest` : **77 passed, 10 skipped** (tests Linux/GTK ignorés sous Windows).
