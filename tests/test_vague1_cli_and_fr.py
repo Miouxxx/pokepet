@@ -11,12 +11,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pokepet.index import PokemonIndex, format_bilingual_name, get_dedup_key
 from pokepet.menu import detect_launcher
 from pokepet.preview import encode_kitty_graphics, extract_preview_png
+from tests.synthetic_index import create_synthetic_pokemon_index
 
 
 class TestVague1Features(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_french_names_and_metadata(self) -> None:
         drac = self.idx.resolve("Dracaufeu")

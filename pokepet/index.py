@@ -79,12 +79,13 @@ def format_bilingual_name(entry: dict[str, Any]) -> str:
 
 
 class PokemonIndex:
-    def __init__(self, index_path: Path = INDEX_PATH) -> None:
-        if not index_path.is_file():
+    def __init__(self, index_path: Path | None = None) -> None:
+        resolved_path = INDEX_PATH if index_path is None else Path(index_path)
+        if not resolved_path.is_file():
             raise FileNotFoundError(
-                f"Index introuvable ({index_path}). Exécutez build_index.py d'abord."
+                f"Index introuvable ({resolved_path}). Exécutez build_index.py d'abord."
             )
-        with index_path.open("r", encoding="utf-8") as f:
+        with resolved_path.open("r", encoding="utf-8") as f:
             data = json.load(f)
 
         self.sprite_root = Path(data["sprite_root"])

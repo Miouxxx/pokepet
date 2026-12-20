@@ -6,7 +6,8 @@
 #>
 [CmdletBinding()]
 param(
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$RequireInstaller
 )
 
 Set-StrictMode -Version Latest
@@ -101,15 +102,19 @@ if ($IsccPath) {
         throw "Echec de la compilation Inno Setup."
     }
     $SetupExe = Join-Path $DistDir "Pokepet-Setup.exe"
-    if (Test-Path $SetupExe) {
-        $SetupMB = [Math]::Round((Get-Item $SetupExe).Length / 1MB, 2)
-        Write-Host "  Installeur genere : $SetupExe ($SetupMB Mo)" -ForegroundColor Green
+    if (-not (Test-Path $SetupExe)) {
+        throw "Installeur attendu introuvable : $SetupExe"
     }
+    $SetupMB = [Math]::Round((Get-Item $SetupExe).Length / 1MB, 2)
+    Write-Host "  Installeur genere : $SetupExe ($SetupMB Mo)" -ForegroundColor Green
 } else {
     Write-Host "  Inno Setup (ISCC.exe) n'est pas installe sur ce PC." -ForegroundColor Yellow
     Write-Host "  Pour generer dist\Pokepet-Setup.exe, installe Inno Setup 6 avec :" -ForegroundColor Yellow
     Write-Host "    winget install --id JRSoftware.InnoSetup -e --source winget" -ForegroundColor White
     Write-Host "  Puis relance .\packaging\windows\build_exe.ps1." -ForegroundColor Yellow
+    if ($RequireInstaller) {
+        throw "Inno Setup (ISCC.exe) est requis (-RequireInstaller) mais introuvable."
+    }
 }
 
 Write-Host "`nBuild Windows termine avec succes !" -ForegroundColor Green

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ from pokepet.gui import is_gui_available
 from pokepet.gui.app import apply_config_hot, build_hot_apply_ipc_commands, extract_sprite_preview_image
 from pokepet.platform.windows.system import build_windows_autostart_vbs
 from pokepet.sprite_setup import sprites_ready
+from tests.synthetic_index import build_synthetic_index
 
 
 def _load_make_icon_module():
@@ -206,8 +208,12 @@ class TestGuiAndPackaging(unittest.TestCase):
 
         wf_txt = wf_yml.read_text(encoding="utf-8")
         self.assertIn("windows-latest", wf_txt)
+        self.assertIn("contents: write", wf_txt)
         self.assertIn("pytest", wf_txt)
+        self.assertIn("ISCC.exe", wf_txt)
+        self.assertIn("-RequireInstaller", wf_txt)
         self.assertIn("Pokepet-Setup.exe", wf_txt)
+        self.assertIn("Pokepet-Windows-Portable.zip", wf_txt)
         self.assertIn("upload-artifact", wf_txt)
 
         gi_txt = gitignore.read_text(encoding="utf-8")
@@ -222,18 +228,37 @@ class TestGuiAndPackaging(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
-        with patch("pokepet.gui.app.send_ipc", return_value=None):
-            win = PokepetControlCenterWindow(engine=None, standalone_tray=False)
-            self.assertEqual(win.tabs.count(), 4)
-            # Normal close hides to tray (event ignored)
-            ev = QCloseEvent()
-            win.closeEvent(ev)
-            self.assertFalse(ev.isAccepted())
-            # Force quit accepts close
-            win._force_quit = True
-            ev2 = QCloseEvent()
-            win.closeEvent(ev2)
-            self.assertTrue(ev2.isAccepted())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            index_path = build_synthetic_index(tmp_path / "synth_index")
+            env_patch = {
+                "LOCALAPPDATA": str(tmp_path / "Local"),
+                "APPDATA": str(tmp_path / "Roaming"),
+                "XDG_DATA_HOME": str(tmp_path / "xdg_data"),
+                "XDG_CONFIG_HOME": str(tmp_path / "xdg_config"),
+            }
+            with (
+                patch.dict(os.environ, env_patch, clear=False),
+                patch("pokepet.index.INDEX_PATH", index_path),
+                patch("pokepet.gui.app.send_ipc", return_value=None),
+            ):
+                win = PokepetControlCenterWindow(engine=None, standalone_tray=False)
+                try:
+                    self.assertEqual(win.tabs.count(), 4)
+                    self.assertIsNotNone(win._index)
+                    # Normal close hides to tray (event ignored)
+                    ev = QCloseEvent()
+                    win.closeEvent(ev)
+                    self.assertFalse(ev.isAccepted())
+                    # Force quit accepts close
+                    win._force_quit = True
+                    ev2 = QCloseEvent()
+                    win.closeEvent(ev2)
+                    self.assertTrue(ev2.isAccepted())
+                finally:
+                    win._poll_timer.stop()
+                    win._batch_timer.stop()
+                    win.deleteLater()
 
 
 if __name__ == "__main__":

@@ -4,7 +4,13 @@ type attack particles (#12), mini-battle/Duel states (#13/#14), and dust (#15)."
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from pokepet.behaviors import (
     FreeBodyState,
@@ -24,13 +30,26 @@ from pokepet.behaviors import (
 from pokepet.hypr import WindowRect, filter_walkable_windows, parse_hyprland_clients
 from pokepet.index import PokemonIndex
 from pokepet.physics import MonitorInfo, PerimeterTrack, PokemonPet
+from pokepet.platform.linux.render import _CAIRO_AVAILABLE
+from pokepet.platform.windows.render import WindowsSpritePack
 from pokepet.render import SpritePack
+from tests.synthetic_index import create_synthetic_pokemon_index
+
+
+def _make_sprite_pack(entry: dict, sprite_dir: Path):
+    if _CAIRO_AVAILABLE:
+        return SpritePack(entry, sprite_dir)
+    return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: im)
 
 
 class TestVague3Behaviors(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_pokedex_speed_and_real_scale(self) -> None:
         self.assertGreater(pokedex_speed_factor(160), pokedex_speed_factor(30))
@@ -124,8 +143,8 @@ class TestVague3Behaviors(unittest.TestCase):
         pika_e = self.idx.resolve("pikachu")
         zard_e = self.idx.resolve("charizard")
         # Place one pet on bottom edge (s=500) and one on top edge (s=1920+1080+500)
-        pet_bottom = PokemonPet(SpritePack(pika_e, self.idx.sprite_dir(pika_e)), s=500.0, scale=2.0)
-        pet_top = PokemonPet(SpritePack(zard_e, self.idx.sprite_dir(zard_e)), s=3500.0, scale=2.0)
+        pet_bottom = PokemonPet(_make_sprite_pack(pika_e, self.idx.sprite_dir(pika_e)), s=500.0, scale=2.0)
+        pet_top = PokemonPet(_make_sprite_pack(zard_e, self.idx.sprite_dir(zard_e)), s=3500.0, scale=2.0)
         pet_bottom.enter_walk(facing=1)
         pet_top.enter_walk(facing=1)
         self.assertEqual(track.pose_at(pet_bottom.s).edge, "BOTTOM")
@@ -195,7 +214,7 @@ class TestVague3Behaviors(unittest.TestCase):
 
     def test_pet_bubbles_pokeball_fx_and_hurt_faint(self) -> None:
         pika = self.idx.resolve("pikachu")
-        pack = SpritePack(pika, self.idx.sprite_dir(pika))
+        pack = _make_sprite_pack(pika, self.idx.sprite_dir(pika))
         pet = PokemonPet(pack, s=100.0, scale=2.0, real_scale=True, spawn_fx=True)
         self.assertIsNotNone(pet.pokeball_fx)
         self.assertEqual(pet.pokeball_fx.kind, "spawn")

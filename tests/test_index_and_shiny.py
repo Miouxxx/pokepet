@@ -10,12 +10,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pokepet.index import PokemonIndex, entry_has_real_walk, get_dedup_key
+from tests.synthetic_index import create_synthetic_pokemon_index
 
 
 class TestIndexAndShiny(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_dedup_keys_and_shiny_variants(self) -> None:
         self.assertEqual(self.idx.get_dedup_key("Charizard"), self.idx.get_dedup_key("Charizard (Shiny)"))

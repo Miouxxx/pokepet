@@ -21,6 +21,7 @@ from pokepet.cli import TOGGLE_SPECS
 from pokepet.cli import main as cli_main
 from pokepet.config import PokepetConfig
 from pokepet.index import PokemonIndex
+from tests.synthetic_index import build_synthetic_index
 from pokepet.ipc import send_ipc_tcp
 from pokepet.physics import MonitorInfo, PerimeterTrack, compute_pet_global_bbox
 from pokepet.platform import clear_backend_cache
@@ -363,10 +364,6 @@ class TestWindowsBackend(unittest.TestCase):
 
     def test_windows_all_19_cli_toggles_and_paused_interactive_timeout_parity(self) -> None:
         """All 19 CLI --[no-]* flags and paused pet/grab click-through timeout must match Linux behavior."""
-        idx = PokemonIndex()
-        pikachu = idx.resolve("pikachu")
-        assert pikachu is not None
-
         # Verify all 19 CLI toggles parse cleanly and propagate into WindowsPokepetOverlay + status IPC
         cfg = PokepetConfig()
         cli_flags = [flag for _k, flag, _a, _h in TOGGLE_SPECS]
@@ -385,6 +382,11 @@ class TestWindowsBackend(unittest.TestCase):
             return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: SimpleNamespace(width=lambda: im.width, height=lambda: im.height))
 
         with tempfile.TemporaryDirectory() as tmp:
+            index_path = build_synthetic_index(Path(tmp) / "synth_index")
+            idx = PokemonIndex(index_path)
+            pikachu = idx.resolve("pikachu")
+            assert pikachu is not None
+
             ipc_file = Path(tmp) / "ipc.json"
             pid_file = Path(tmp) / "pokepet.pid"
             state_file = Path(tmp) / "last_state.json"
@@ -522,11 +524,6 @@ class TestWindowsBackend(unittest.TestCase):
         self.assertEqual(len(filter_menu_items(items, "dracaufeu feu")), 1)
 
     def test_windows_overlay_engine_ipc_and_features_with_mocks(self) -> None:
-        idx = PokemonIndex()
-        pikachu = idx.resolve("pikachu")
-        self.assertIsNotNone(pikachu)
-        assert pikachu is not None
-
         mons = [
             MonitorInfo(name="DISPLAY1", x=0, y=0, width=1920, height=1080, hypr_scale=1.0),
             MonitorInfo(name="DISPLAY2", x=1920, y=0, width=2560, height=1440, hypr_scale=1.25),
@@ -537,6 +534,12 @@ class TestWindowsBackend(unittest.TestCase):
             return WindowsSpritePack(entry, sprite_dir, image_converter=lambda im: SimpleNamespace(width=lambda: im.width, height=lambda: im.height))
 
         with tempfile.TemporaryDirectory() as tmp:
+            index_path = build_synthetic_index(Path(tmp) / "synth_index")
+            idx = PokemonIndex(index_path)
+            pikachu = idx.resolve("pikachu")
+            self.assertIsNotNone(pikachu)
+            assert pikachu is not None
+
             ipc_file = Path(tmp) / "ipc.json"
             pid_file = Path(tmp) / "pokepet.pid"
             state_file = Path(tmp) / "last_state.json"

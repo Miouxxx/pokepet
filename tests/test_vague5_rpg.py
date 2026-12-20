@@ -4,9 +4,14 @@ teams & PC box (#34/#38/#45), weather mapping (#46), berries & eggs (#42/#43), U
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from pokepet.index import PokemonIndex
 from pokepet.rpg import (
@@ -19,12 +24,17 @@ from pokepet.rpg import (
     weather_code_to_types,
 )
 from pokepet.storage import PokepetDB
+from tests.synthetic_index import create_synthetic_pokemon_index
 
 
 class TestVague5RPG(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_advanced_random_filters_and_rarity_weights(self) -> None:
         gen1_fire = self.idx.pick_random(5, gens={1}, types={"feu"}, shiny_rate=0.0)

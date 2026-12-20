@@ -37,15 +37,57 @@ jobs:
           $files = Get-ChildItem -Recurse -Include *.py | Where-Object { $_.FullName -notlike "*\.venv\*" } | Select-Object -ExpandProperty FullName
           .\.venv\Scripts\python.exe -m py_compile $files
 
-      - name: Run unit tests (Windows backend, GUI, packaging, cross-platform)
+      - name: Run unit tests (full suite, no local SpriteCollab/index.json)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          .\.venv\Scripts\python.exe -m pytest tests -v
+
+      - name: Ensure Inno Setup 6 (ISCC.exe) is available
         shell: pwsh
         run: |
-          .\.venv\Scripts\python.exe -m pytest tests/test_platform_cross.py tests/test_windows_backend.py tests/test_config_storage_ipc_docs.py tests/test_wild_label_dirty_rects.py -v
+          function Find-Iscc {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+            )
+            foreach ($c in $candidates) {
+              if ($c -and (Test-Path $c)) { return $c }
+            }
+            return $null
+          }
+
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            Write-Host "ISCC.exe introuvable sur le runner; installation d'Inno Setup 6..."
+            if (Get-Command choco -ErrorAction SilentlyContinue) {
+              choco install innosetup --no-progress -y
+              $iscc = Find-Iscc
+            }
+            if (-not $iscc -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+              winget install --id JRSoftware.InnoSetup -e --source winget --accept-package-agreements --accept-source-agreements
+              $iscc = Find-Iscc
+            }
+          }
+
+          if (-not $iscc) {
+            throw "ISCC.exe reste introuvable apres l'installation d'Inno Setup 6."
+          }
+
+          $isccDir = Split-Path -Parent $iscc
+          Write-Host "Inno Setup detecte : $iscc"
+          Add-Content -Path $env:GITHUB_PATH -Value $isccDir
 
       - name: Build Pokepet.exe & Pokepet-Setup.exe
         shell: pwsh
         run: |
-          .\packaging\windows\build_exe.ps1 -Clean
+          .\packaging\windows\build_exe.ps1 -Clean -RequireInstaller
+          if (-not (Test-Path "dist\Pokepet\Pokepet.exe")) { throw "dist\Pokepet\Pokepet.exe manquant" }
+          if (-not (Test-Path "dist\Pokepet-Setup.exe")) { throw "dist\Pokepet-Setup.exe manquant" }
 
       - name: Package portable ZIP archive
         shell: pwsh

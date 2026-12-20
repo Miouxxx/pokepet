@@ -3,7 +3,13 @@ peek-a-boo (#21), corner guardians (#27), caress/joy (#18), stealth (#24), and Z
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from pokepet.index import PokemonIndex
 from pokepet.interactions import (
@@ -19,6 +25,7 @@ from pokepet.physics import MonitorInfo, PerimeterTrack, PokemonPet
 from pokepet.platform.linux.render import _CAIRO_AVAILABLE
 from pokepet.platform.windows.render import WindowsSpritePack
 from pokepet.render import SpritePack
+from tests.synthetic_index import create_synthetic_pokemon_index
 
 
 def _make_sprite_pack(entry: dict, sprite_dir):
@@ -30,7 +37,11 @@ def _make_sprite_pack(entry: dict, sprite_dir):
 class TestVague4Interactions(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_cursor_fast_approach_dodge(self) -> None:
         ct = CursorTracker()

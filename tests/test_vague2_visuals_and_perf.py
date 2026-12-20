@@ -5,8 +5,13 @@ memory/cache stability (#94), and fractional scaling (#103)."""
 from __future__ import annotations
 
 import gc
+import sys
 import unittest
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 try:
     import cairo
@@ -14,6 +19,7 @@ except ImportError:
     cairo = None  # type: ignore[assignment]
 
 from pokepet.index import PokemonIndex
+from tests.synthetic_index import create_synthetic_pokemon_index
 from pokepet.physics import (
     EDGE_BOTTOM,
     EDGE_LEFT,
@@ -42,7 +48,11 @@ class FakeDrawingArea:
 class TestVague2VisualsAndPerf(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_native_shadow_loading_and_offset(self) -> None:
         pika = self.idx.resolve("pikachu")

@@ -23,6 +23,7 @@ from pokepet.physics import (
 from pokepet.platform.linux.render import _CAIRO_AVAILABLE
 from pokepet.platform.windows.render import WindowsSpritePack
 from pokepet.render import SpritePack
+from tests.synthetic_index import create_synthetic_pokemon_index
 
 
 def _make_pack(entry: dict, sprite_dir: Path):
@@ -34,7 +35,11 @@ def _make_pack(entry: dict, sprite_dir: Path):
 class TestXmlAndProcedural(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.idx = PokemonIndex()
+        cls._idx_tmpdir, cls._index_path, cls.idx = create_synthetic_pokemon_index()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._idx_tmpdir.cleanup()
 
     def test_sprite_pack_xml_parse_and_continuous_sparkles(self) -> None:
         entry = self.idx.resolve("Charizard (Shiny)")
@@ -72,7 +77,7 @@ class TestXmlAndProcedural(unittest.TestCase):
     def test_procedural_fallback_for_gigantamax(self) -> None:
         entry = self.idx.resolve("Charizard (Gigantamax)")
         assert entry is not None
-        pack = SpritePack(entry, self.idx.sprite_dir(entry))
+        pack = _make_pack(entry, self.idx.sprite_dir(entry))
         pet = PokemonPet(pack, s=500.0, scale=2.0)
         self.assertFalse(pet.has_real_walk)
         self.assertFalse(pet.has_real_attack)
